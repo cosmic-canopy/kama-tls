@@ -1,0 +1,98 @@
+// Session tickets on two isolates through one shared server configuration. Each isolate makes full handshakes and
+// resumes each with its own ticket, through handles on one server configuration and one client configuration, so the
+// server's ticket context (`ssl_ticket.c`, which locks its own state) seals and opens tickets for both at once. Its
+// tickets live 1 second, so `ssl_ticket.c` also replaces its key while both isolates use it; the key it replaces still
+// opens what was sealed under it, so every resumption resumes. And a `TlsSession` made on one isolate resumes on the
+// other. tools/tsan.sh runs this under ThreadSanitizer, which cannot prove the context's lock, though: outside a key
+// replacement, sealing and opening only read the context, and a replacement, once a second, is ordered against the
+// other isolate by the PSA locks every handshake takes. With `ssl_ticket.c`'s lock compiled out it reported nothing
+// (2026-10-25, about 90 rounds an isolate in a debug build). So this is the proof that tickets work across isolates,
+// and the lock rests on Mbed TLS's own review.
+import { std::concurrent::Channel, std::concurrent::Sender, std::concurrent::Receiver, std::concurrent::RecvError,
+         std::time::Duration, std::time::Instant, std::time::monotonicNow,
+         tls::TlsConfig, tls::TlsSession,
+         tls_tests::check, tls_tests::withTickets, tls_tests::sessionFrom, tls_tests::Resume, tls_tests::resume,
+         tls_tests::isResumed, tls_tests::told };
+export { sharedTicketTests };
+
+// How long each isolate goes on making connections: past two of `mbedtls_time`'s second boundaries, so the server's
+// 1-second ticket keys are replaced at least twice while both isolates use them.
+comptime int64 RUN_MS = 2100i64;
+// A session handed over later than this fails the test rather than hanging it.
+comptime int64 GIVE_UP_SECS = 30i64;
+
+// The connections one isolate makes: for `RUN_MS`, a full handshake, then a resumption with the session it left.
+// 0, or 1 when a full handshake leaves no session, or 2 when a resumption does not resume, with what it made of its
+// session in `last`. `rounds` counts the resumptions.
+fn int32 churn(const ref TlsConfig client, const ref TlsConfig server, ref int32 rounds, ref string last) {
+    string localhost = "localhost";
+    Instant start = monotonicNow();
+    while (start.elapsed().asMillis() < RUN_MS) {
+        Optional<TlsSession> kept = sessionFrom(client: client, server: server, name: localhost);
+        TlsSession s = match (give kept) { case Some(value: t): give t; case None: { return 1; } };
+        Resume r = resume(client: client, server: server, name: localhost, session: give s);
+        if (!isResumed(r: r)) { last = told(r: r); return 2; }
+        rounds = rounds + 1;
+    }
+    return 0;
+}
+
+// What the second isolate needs, moved in whole: its handles on both configurations, a way to hand a session over,
+// and a way to report.
+type resource TicketJob implements Sendable {
+    TlsConfig server;
+    TlsConfig client;
+    Sender<TlsSession> handoff;
+    Sender<int32> report;
+    public ctor make(TlsConfig server, TlsConfig client, Sender<TlsSession> handoff, Sender<int32> report) {
+        this.server = give server; this.client = give client; this.handoff = give handoff; this.report = give report;
+    }
+    // The receivers live until the verdict is in, so neither send can come back undelivered.
+    public fn void run() {
+        int32 v = this.work();
+        _ = this.report.send(item: v);
+    }
+    // One full handshake, whose session goes to the other isolate, then `churn`: 10 when that handshake leaves no
+    // session, or what `churn` said.
+    fn int32 work() {
+        string localhost = "localhost";
+        Optional<TlsSession> first = sessionFrom(client: this.client, server: this.server, name: localhost);
+        TlsSession moved = match (give first) { case Some(value: t): give t; case None: { return 10; } };
+        _ = this.handoff.send(item: give moved);
+        int32 rounds = 0;
+        string last = "";
+        return churn(client: this.client, server: this.server, rounds: rounds, last: last);
+    }
+}
+
+fn void tickets(TicketJob job) { job.run(); }
+
+fn int32 sharedTicketTests() {
+    int32 f = 0;
+    string localhost = "localhost";
+    TlsConfig server = withTickets(server: true, secs: 1i64);
+    TlsConfig client = withTickets(server: false, secs: 3600i64);
+    Channel<TlsSession> handoffs = Channel.bounded(capacity: 1);
+    Receiver<TlsSession> moved = handoffs.receiver();
+    Channel<int32> reports = Channel.bounded(capacity: 1);
+    Receiver<int32> heard = reports.receiver();
+    TicketJob job = TicketJob.make(server: server.share(), client: client.share(), handoff: handoffs.sender(), report: reports.sender());
+    int32 step = 0;
+    int32 rounds = 0;
+    string last = "";
+    scope {
+        spawn tickets(job: give job);
+        Result<TlsSession, RecvError> got = moved.recvTimeout(timeout: Duration.fromSecs(s: GIVE_UP_SECS));
+        Resume r = match (give got) {
+            case Ok(value: t): resume(client: client, server: server, name: localhost, session: give t);
+            case Err(error: e): Resume::Failed(why: "no session came from the other isolate");
+        };
+        f = f + check(ok: isResumed(r: r), what: "shared tickets: a session made on one isolate resumes on the other (".concat(other: told(r: r)).concat(other: ")"));
+        step = churn(client: client, server: server, rounds: rounds, last: last);
+    }
+    Optional<int32> verdict = heard.recv();
+    int32 theirs = match (verdict) { case Some(value: x): x; case None: -1; };
+    f = f + check(ok: step == 0 && rounds > 0, what: "shared tickets: every connection on this isolate resumes with its own ticket (${rounds} resumed; step ${step}: ${last})");
+    f = f + check(ok: theirs == 0, what: "shared tickets: every connection on the other isolate resumes with its own ticket (step ${theirs})");
+    return f;
+}

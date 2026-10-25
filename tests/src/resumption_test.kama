@@ -10,7 +10,7 @@ import { std::io::IoError, std::io::writeAll, std::collections::DynamicArray, st
          tls_tests::check, tls_tests::fail, tls_tests::PipeEnd, tls_tests::pipePair, tls_tests::certPath, tls_tests::serverConfig,
          tls_tests::clientConfig, tls_tests::connect, tls_tests::drive, tls_tests::completed, tls_tests::describe,
          tls_tests::carries, tls_tests::Session, tls_tests::Outcome, tls_tests::sameBytes, tls_tests::codeOf };
-export { resumptionTests };
+export { resumptionTests, withTickets, sessionFrom, Resume, resume, isResumed, told };
 
 extern "raw_client.h";
 extern fn int32 ktls_test_raw_resume(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key, int32 which);

@@ -139,9 +139,9 @@ release, on macOS arm64 and Linux aarch64, and exercised end to end against Post
 
 ### Fixed
 - An identity whose key does not belong to its certificate is refused when it is loaded. Before, nothing compared
-  them, and the handshake failed later with a signature error. The comparison is ktls's own: TF-PSA-Crypto 1.2.0's
-  `mbedtls_pk_check_pair` refuses every parsed RSA private key, because it leaves that key's cached public half
-  empty.
+  them, and the handshake failed later with a signature error. The comparison is ktls's own: TF-PSA-Crypto 1.1.1's
+  `mbedtls_pk_check_pair` refuses every RSA private key parsed from PKCS#8, OpenSSL 3's default form, because it
+  leaves that key's cached public half empty.
 - `identityPem` took a DER key with an extra NUL and could not parse it; DER is now passed at its exact length.
 - `tlsServerEndPoint()` follows RFC 5929 as PostgreSQL does: only an MD5 or SHA-1 signature hashes with SHA-256,
   and a SHA-224 signature hashes with SHA-224 (it used SHA-256, so SCRAM-SHA-256-PLUS failed against such a
@@ -204,7 +204,7 @@ release, on macOS arm64 and Linux aarch64, and exercised end to end against Post
 - `TlsError::Session(code, detail)`: the session failed after its handshake (an alert, a record that did not
   authenticate). Before, `close()` reported such a failure as `Handshake`.
 - The package scaffold: manifest, agent files, the hermetic test program (`tools/test.sh`).
-- Mbed TLS 4.1.1 (LTS) with TF-PSA-Crypto 1.2.0, vendored by `tools/vendor-mbedtls.sh` and compiled through
+- Mbed TLS 4.1.1 (LTS) with TF-PSA-Crypto 1.1.1, vendored by `tools/vendor-mbedtls.sh` and compiled through
   `csources` (110 files). Configuration: upstream defaults plus the deltas in `csrc/ktls_*_user_config.h`
   (threading on; DTLS, renegotiation, socket I/O and persistent key storage off).
 - `tls::ready()` (initialise the crypto core once, `Result<Unit, TlsError>`) and `tls::version()`.

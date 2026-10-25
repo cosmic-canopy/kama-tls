@@ -23,26 +23,40 @@ production-grade package still needs, and the plan for a full security audit:
 - the audit's areas, tools and order;
 - the decisions waiting on the maintainer.
 
-**On the Mac, next**, in this order:
-1. Pull `main`.
-2. Run the gate with the dev compiler on macOS arm64 (`KAMA=$PWD/../cstar/out/Darwin-arm64/kama tools/test.sh`) and on
-   Linux aarch64 in `localhost/kama-dev` (`AGENTS.tls.md`). Phases 7 and 9 changed C that CI builds only with kama
-   0.9.690, so these are the dev compiler's runs on POSIX.
-3. Run `tools/tsan.sh`.
-   - It now copies `tests/csrc` and builds `raw_client.c`, which phase 9 added for every target. That manifest was
-     checked on Windows on 2026-10-23 without the TSan flags; Windows' clang has no ThreadSanitizer.
-   - Phase 9 adds two things isolates share: a server configuration's ticket context (`ssl_ticket.c` locks its own
-     state) and a `TlsSession` moved between isolates.
-   - `shared_test` sets tickets on a shared configuration, but no test yet issues and accepts tickets on two isolates
-     at once through one shared server configuration. Add one then, so ThreadSanitizer sees `ssl_ticket.c`'s lock in
-     use.
-4. Phase 8, WebAssembly: its [first steps](#webassembly-phase-8-next-on-the-mac).
+**On the Mac, 2026-10-25: TRIAGE §6's housekeeping is done.**
+- **The gate with the dev compiler.** `tools/test.sh` is green, debug and release, with kama 0.9.738 on macOS arm64 and
+  on Linux aarch64 in `localhost/kama-dev` (gcc 13.3). It is also green with 0.9.690's release on macOS. These are the
+  first POSIX runs of phases 7 and 9's C on a compiler other than CI's 0.9.690.
+- **Tickets on two isolates** (`tests/src/shared_tickets_test.kama`).
+  - Two isolates make full handshakes and resume each one, through handles on one server configuration and one client
+    configuration.
+  - The server's tickets live 1 second, so `ssl_ticket.c` replaces its key while both isolates use it.
+  - A `TlsSession` made on one isolate resumes on the other.
+  - In a debug build each isolate makes about 90 rounds in its 2.1 seconds.
+- **ThreadSanitizer.** `tools/tsan.sh` is clean on it in three runs.
+  - With `ssl_ticket.c`'s lock compiled out, ThreadSanitizer still reported nothing. Outside a key replacement every
+    access to the ticket context is a read, and a replacement is ordered by the PSA locks every handshake takes.
+  - So the test proves that tickets work across isolates. It does not prove the lock, which rests on Mbed TLS's own
+    review.
+- **The vendored TF-PSA-Crypto is 1.1.1**, not 1.2.0, in "Known differences", `ktls_pair_matches`'s comment and the
+  CHANGELOG.
+  - Re-checked on 1.1.1 with a throwaway program: `mbedtls_pk_check_pair` refuses an RSA key parsed from PKCS#8
+    (`BEGIN PRIVATE KEY`, plain or encrypted) and accepts one from PKCS#1.
+  - So the workaround stays. The claim is narrower than it read. Upstream's 1.2.0 has the same code.
 
-**Next: WebAssembly (phase 8) on the Mac.** The maintainer moved phase 8 to the Mac on 2026-10-22. It needs emcc and
-node, which the Mac's `kama-dev` container has and the Windows machine does not, and kama has never built for wasm on a
-Windows host. Phase 9 is the same on every platform, so it went first, on Windows. Then come resumption on TLS 1.2
-(phase 10) and bare metal (phase 11, questions first). The maintainer settled the scope questions on 2026-10-18 and
-2026-10-22; the decisions are recorded in each section.
+**Next** (the maintainer chose TRIAGE §6's order on 2026-10-25):
+1. the maintainer's decisions (TRIAGE §7);
+2. the audit opens, with the threat model and the sanitizer runs;
+3. phase 8, WebAssembly, after the audit's first tools. Its [first steps](#webassembly-phase-8-on-the-mac) are
+   unchanged.
+
+**WebAssembly (phase 8) is on the Mac.** The maintainer moved phase 8 to the Mac on 2026-10-22.
+- It needs emcc and node. The Mac's `kama-dev` container has them, and the Windows machine does not.
+- kama has never built for wasm on a Windows host.
+
+Phase 9 is the same on every platform, so it went first, on Windows. Then come resumption on TLS 1.2 (phase 10) and
+bare metal (phase 11, questions first). The maintainer settled the scope questions on 2026-10-18 and 2026-10-22; the
+decisions are recorded in each section.
 
 | # | phase | state |
 |---|---|---|
@@ -55,7 +69,7 @@ Windows host. Phase 9 is the same on every platform, so it went first, on Window
 | 5 | A server holds several identities and serves each handshake the ones whose certificate names the SNI host; see [Server identities](#server-identities) | **done** (0.1.4, 2026-10-18) |
 | 6 | Setters on a shared configuration race each other and a session being made from it; see [Shared configurations](#shared-configurations) | **done** (0.1.5, 2026-10-19) |
 | 7 | Windows; see [Platforms](#platforms) | **done** (0.1.7, 2026-10-22) |
-| 8 | WebAssembly (`--target WASM`), the wasm leg `AGENTS.package.md` asks of a package that vendors C; see [Platforms](#platforms) | **next, on the Mac** |
+| 8 | WebAssembly (`--target WASM`), the wasm leg `AGENTS.package.md` asks of a package that vendors C; see [Platforms](#platforms) | planned, on the Mac, after the audit's first tools |
 | 9 | Session resumption on TLS 1.3; see [Session resumption](#session-resumption) | **done** (0.1.8, 2026-10-24) |
 | 10 | Session resumption on TLS 1.2; see [Session resumption](#session-resumption) | planned |
 | 11 | Bare metal (`--target EMBEDDED`); see [Platforms](#platforms) | planned, questions first |
@@ -328,8 +342,10 @@ checked:
 
 **The gate.** Green on Windows x86-64, debug and release, with kama 0.9.719 (dev, msys2 UCRT64 clang) and with
 0.9.690's release with zig bundled, CI's toolchain. CI covers Linux x86-64, macOS arm64 and Windows x86-64 once
-pushed. The Mac session runs `tools/tsan.sh` (the ticket context is shared by isolates) and the dev-compiler gate on
-macOS arm64 and Linux aarch64.
+pushed. On 2026-10-25 the Mac added the dev compiler's gate (0.9.738) on macOS arm64 and Linux aarch64.
+`tests/src/shared_tickets_test.kama` issues and accepts tickets on two isolates through one shared server
+configuration, and `tools/tsan.sh` is clean on it. ThreadSanitizer cannot see the ticket context's lock, though: see
+the status at the top.
 
 ### TLS 1.2 (phase 10, planned)
 
@@ -446,7 +462,7 @@ was green on its first run, for `5f30fa2`.
 - install.ps1 would pick the slim release, because the image has C compilers, and slim kama compiles with whichever
   `clang` is first on the PATH.
 
-### WebAssembly (phase 8, next, on the Mac)
+### WebAssembly (phase 8, on the Mac)
 
 `AGENTS.package.md` asks every package that vendors C for a wasm leg (`--target WASM`, run under node in a container
 with emcc), and this package has none yet. kama's `WASM` target is `wasm32-emscripten-none`, built with `emcc` (`$EMCC`
@@ -550,9 +566,10 @@ verifier knows more:
   MAC instead of `certificate_required`. OpenSSL switches at its own Finished. This matters only when this package
   is the server; as a client it reads an OpenSSL server's alert. Under TLS 1.2, Mbed TLS sends no alert for a
   missing client certificate.
-- **`mbedtls_pk_check_pair` is not used.** In TF-PSA-Crypto 1.2.0 it compares cached public halves, and a parsed
-  RSA private key has none, so it refuses every RSA pair. ktls compares the public key it exports through PSA
-  instead (`ktls_pair_matches`). Worth reporting upstream; drop the workaround when a release fixes it.
+- **`mbedtls_pk_check_pair` is not used.** In TF-PSA-Crypto 1.1.1 (and 1.2.0) it compares cached public halves, and
+  an RSA private key parsed from PKCS#8, OpenSSL 3's default form, has none, so it refuses every such pair; a PKCS#1
+  key gets its public half derived and pairs. ktls compares the public key it exports through PSA instead
+  (`ktls_pair_matches`). Worth reporting upstream; drop the workaround when a release fixes it.
 - **`trustSystem()` trusts roots, not the system's verifier.** On Linux and macOS it reads a CA bundle file; on macOS
   that is `/etc/ssl/cert.pem`, which Apple maintains, not the keychain. On Windows it imports the ROOT store, which
   lacks any root Windows has not yet downloaded. `SSL_CERT_FILE` overrides it everywhere, as with OpenSSL. Phase 12

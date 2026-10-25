@@ -569,9 +569,10 @@ static int32_t ktls_config_identity_may_start(const ktls_config *c)
 }
 
 /* Whether a private key pairs with a certificate's public key: the same key type, size and public key bytes.
-   mbedtls_pk_check_pair compares the two contexts' cached public halves, but TF-PSA-Crypto 1.2.0 leaves that
-   cache empty for a parsed RSA private key (pk_rsa.c fills it only for public keys), so it refuses every RSA
-   pair. Here the private key's public half comes from PSA when the cache is empty, as pkwrite.c does it. */
+   mbedtls_pk_check_pair compares the two contexts' cached public halves, but TF-PSA-Crypto 1.1.1 (and 1.2.0)
+   leaves that cache empty for an RSA private key parsed from PKCS#8, OpenSSL 3's default form (pkparse.c derives
+   it only for PKCS#1), so it refuses every such pair. Here the private key's public half comes from PSA when the
+   cache is empty, as pkwrite.c does it. */
 static int ktls_pair_matches(const mbedtls_pk_context *pub, const mbedtls_pk_context *prv)
 {
     if (pub->pk_info == NULL || prv->pk_info == NULL || pub->pub_raw_len == 0) return 0;

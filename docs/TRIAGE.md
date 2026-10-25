@@ -56,8 +56,12 @@ The other stacks are named only as references, as `AGENTS.tls.md` allows.
 
 From the ROADMAP's "On the Mac, next":
 1. **The dev-compiler gate for phase 9's C**, on macOS arm64 and on Linux aarch64. Phase 7's ran on 2026-10-22.
+   **Done 2026-10-25:** green with kama 0.9.738 on both legs.
 2. **`tools/tsan.sh`**, and a test that issues and accepts tickets on two isolates through one shared server
-   configuration, so ThreadSanitizer sees `ssl_ticket.c`'s lock in use.
+   configuration, so ThreadSanitizer sees `ssl_ticket.c`'s lock in use. **Done 2026-10-25:**
+   `tests/src/shared_tickets_test.kama`, and `tools/tsan.sh` is clean on it. With the lock compiled out,
+   ThreadSanitizer still reported nothing, because PSA's locks order the only write, a key replacement. So the test
+   proves that tickets work across isolates, and not the lock (ROADMAP status).
 3. **Phase 8, WebAssembly**: its first steps are in the ROADMAP.
 4. **The remaining phases**:
    - 10, TLS 1.2 resumption;
@@ -65,6 +69,8 @@ From the ROADMAP's "On the Mac, next":
    - 12, OS verification, design first.
 5. **A doc fix.** The ROADMAP's "Known differences" and `ktls_pair_matches`'s comment in `csrc/ktls.c` say
    TF-PSA-Crypto 1.2.0, where the vendored one is 1.1.1. Re-check the claim on 1.1.1, then correct the version.
+   **Done 2026-10-25:** on 1.1.1 the claim holds only for an RSA key parsed from PKCS#8, OpenSSL 3's default form,
+   and the docs now say so; a PKCS#1 key pairs. Upstream's 1.2.0 has the same code.
 
 ## 3. Findings already in hand
 
