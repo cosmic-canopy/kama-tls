@@ -60,7 +60,7 @@ From the ROADMAP's "On the Mac, next":
    **Done 2026-10-25:** green with kama 0.9.738 on both legs.
 2. **`tools/tsan.sh`**, and a test that issues and accepts tickets on two isolates through one shared server
    configuration, so ThreadSanitizer sees `ssl_ticket.c`'s lock in use. **Done 2026-10-25:**
-   `tests/src/shared_tickets_test.kama`, and `tools/tsan.sh` is clean on it. With the lock compiled out,
+   `tests/src/shared_tickets_test.kama`, and `tools/tsan.sh` (now `tools/sanitize.sh thread`) is clean on it. With the lock compiled out,
    ThreadSanitizer still reported nothing, because PSA's locks order the only write, a key replacement. So the test
    proves that tickets work across isolates, and not the lock (ROADMAP status).
 3. **Phase 8, WebAssembly**: its first steps are in the ROADMAP.
@@ -460,7 +460,7 @@ findings gate 1.0.
 - `ssl_ticket.c`'s own lock, and `ktls_init`'s first call.
 - The thread-local.
 - A `TlsSession` moved across isolates.
-- Evidence: `tools/tsan.sh`, plus the two-isolate ticket test from §2.
+- Evidence: `tools/sanitize.sh thread`, plus the two-isolate ticket test from §2 (`shared_tickets_test.kama`).
 
 **G. The kama ↔ C seam.**
 - Every `extern fn` against the header: const-ness, widths, `usize` and `isize`. A wrong const-ness is silent
@@ -497,7 +497,7 @@ Each suite was checked against its own repository on 2026-10-24.
 
 | Tool | What it gives | How it is wired in | Effort |
 |---|---|---|---|
-| `tools/asan.sh` | AddressSanitizer and UndefinedBehaviorSanitizer over the whole test program | `tools/tsan.sh`'s pattern: a `select` entry with `-fsanitize=address,undefined` | small |
+| `tools/sanitize.sh address` (**built 2026-10-25**; `tsan.sh` became `sanitize.sh thread`) | AddressSanitizer and UndefinedBehaviorSanitizer over the whole test program, plus LeakSanitizer on Linux | a `select` entry with `-fsanitize=address,undefined`, in the manifest the script writes | small |
 | Fuzz harnesses | crashes and hangs on hostile input, in what ktls adds | libFuzzer (`-fsanitize=fuzzer,address`) on `ktls.h`'s buffer API, as `tests/csrc/raw_client.c` drives it. Targets: a server fed ClientHellos, a client fed server flights, `ktls_cert_parse` with the names and end-point answers, the trust and CRL loaders, and the SNI matcher. Mbed TLS's own parsers have targets upstream (`programs/fuzz`; [OSS-Fuzz project](https://github.com/google/oss-fuzz/tree/master/projects/mbedtls)); whether OSS-Fuzz builds the 4.x line is unconfirmed | medium |
 | [x509-limbo](https://github.com/C2SP/x509-limbo) | path validation against the shared suite: RFC 5280, web PKI, BetterTLS's name-constraint and path-building cases, CRLs, CVE cases, pathologicals | a harness reads `limbo.json` on stdin and writes `LimboResult` JSON on stdout. [x509-limbo.com](https://x509-limbo.com/) lists OpenSSL, BoringSSL, Go, rustls-webpki and others, and **Mbed TLS has no harness**, so this one would be the first. It is the evidence for T3 | medium |
 | [BoGo](https://boringssl.googlesource.com/boringssl/+/HEAD/ssl/test/PORTING.md) (BoringSSL's `ssl/test/runner`) | thousands of TLS 1.2 and 1.3 client and server tests | a shim binary that connects to the runner's port and speaks its flags: here a `TlsStream` over a `TcpStream`. Exit 89 marks a test unimplemented, so the shim can start small. A JSON config lists `DisabledTests` and an `ErrorMap`. Go, rustls, NSS and Botan run it; rustls pins a BoringSSL revision, and so should this | large |
@@ -515,8 +515,8 @@ upstream's, and are not a re-run of it.
 
 1. **Housekeeping:** §2's items 1, 2 and 5. **Done 2026-10-25.**
 2. **The maintainer's decisions** in §7, before code that depends on them. **Done 2026-10-25.**
-3. **The audit:**
-   1. the threat model;
+3. **The audit**, opened 2026-10-25 in [SECURITY_AUDIT.md](SECURITY_AUDIT.md):
+   1. the threat model ([THREAT_MODEL.md](THREAT_MODEL.md)), done;
    2. the tools: the AddressSanitizer run first, then the fuzz harnesses, the x509-limbo harness and the TCP server
       for tlsfuzzer;
    3. areas A to K;

@@ -2,7 +2,7 @@
 // kind of setter in a loop while this isolate makes sessions from the same configuration, calling a setter and the
 // one reader (`trustCount()`) between them. Every setter answers Ok until a session freezes the configuration and
 // -4 from then on, never Ok again, and every handshake completes. A plain run cannot see a data race, so
-// tools/tsan.sh runs this under ThreadSanitizer. Loading a key takes Mbed TLS's own locks in both isolates, which
+// tools/sanitize.sh thread runs this under ThreadSanitizer. Loading a key takes Mbed TLS's own locks in both isolates, which
 // orders everything before it as far as ThreadSanitizer can tell, so the setters load identities only in their
 // first rounds, and the first session waits until the setter isolate is past them.
 import { std::concurrent::Channel, std::concurrent::Sender, std::concurrent::Receiver, std::time::sleep,

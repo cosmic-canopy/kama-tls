@@ -4,8 +4,9 @@ Found while building @kama/tls. It is written **for the cstar project**: each en
 program that shows it, and each was **run** on the version named, never inferred from the spec. This file is
 excluded from the published package.
 
-**Current compiler:** `kama 0.9.519+g28136440`, the dev build at `../cstar/out/Darwin-arm64/kama`. KTLS-1 to KTLS-3
-were re-run on it, each with the repro as filed, before moving to FIXED. They were filed against `0.9.486`.
+**Current compiler:** `kama 0.9.741+gec194f69`, the dev build at `../cstar/out/Darwin-arm64/kama` (and
+`../cstar/out/Linux-aarch64/kama` for KTLS-5). KTLS-4 and KTLS-5 were filed against it on 2026-10-25. KTLS-1 to KTLS-3
+were filed against `0.9.486` and re-run on `0.9.519+g28136440` before moving to FIXED.
 
 **Priorities:**
 - **HIGH:** wrong or dangerous behaviour, or a permanent bad publish.
@@ -50,6 +51,58 @@ package-wide `"coptimize": "O2"`. A per-entry `cflags` that does not leak to the
 
 **Workaround.** None. The README says that release builds compile Mbed TLS at `-O3`, and SECURITY.md (TRIAGE T9)
 will too. This is TRIAGE T6, decided by the maintainer on 2026-10-25: ask kama, and note the level until it ships.
+
+### KTLS-5 · MED · A contract's methods are called through function pointers of another type, which is UB that UBSan reports
+
+**What.** A contract's dispatch table stores each implementation's method cast to a `void *self` signature, and calls
+it through that pointer. Calling a function through a pointer to an incompatible function type is undefined behaviour
+(C11 6.3.2.3p8). It works on every ABI kama targets. But clang's `-fsanitize=function` reports it, and that check is
+part of `-fsanitize=undefined`, so it fires in std before a program's own code runs. A CFI build
+(`-fsanitize=cfi-icall`) would reject the same calls.
+
+Found by `tools/sanitize.sh address` in `@kama/tls`'s tests, at `std/io/streams.kama:41`, `writeAll`'s
+`w.write(...)`.
+
+**Repro**, run on `kama 0.9.741+gec194f69` in `localhost/kama-dev` (Ubuntu clang 18.1.3, aarch64):
+
+```kama
+import { std::io::Writer, std::io::writeAll, std::io::IoError, std::collections::ConstView };
+type resource Sink implements Writer {
+    isize seen;
+    public ctor make() { this.seen = 0; }
+    public fn Result<isize, IoError> write(ConstView<uint8> bytes) { this.seen = this.seen + bytes.length(); return Result::Ok(value: bytes.length()); }
+    public fn Result<Unit, IoError> flush() { return Result::Ok(value: Unit::Unit); }
+}
+fn uint8 main() {
+    Sink s = Sink.make();
+    string msg = "hello";
+    Result<Unit, IoError> r = writeAll(w: s, bytes: msg.bytes());
+    return 0;
+}
+```
+
+The manifest adds `"cflags": ["-fsanitize=function", "-fno-sanitize-recover=all"], "ldflags": ["-fsanitize=function"]`.
+
+```
+std/io/streams.kama:41:15: runtime error: call to function (unknown) through pointer to incorrect function type
+  'struct kama__Result_isize_std__io__IoError (*)(void *, struct std__collections__ConstView_uint8)'
+```
+
+The generated C (`--keep-c`):
+
+```c
+.k_write = (kama__Result_isize_std__io__IoError(*)(void* self, std__collections__ConstView_uint8 k_bytes))&gapfnptr__k_Fmain__Sink__write,
+kama__Result_isize_std__io__IoError gapfnptr__k_Fmain__Sink__write(gapfnptr__k_Fmain__Sink* self, std__collections__ConstView_uint8 k_bytes)
+```
+
+On macOS arm64 the same build exits 0 and reports nothing. Apple clang 21 accepts the flag, so why it is silent there
+is not known.
+
+**The ask.** Emit a thunk per table entry, with the table's exact signature, that casts `self` and calls the method,
+or give the method a `void *self` and cast inside. Either way, every call goes through a pointer of its own type.
+
+**Workaround.** `tools/sanitize.sh address` adds `-fno-sanitize=function`, and the script says why. Delete that flag
+when this is fixed.
 
 ---
 

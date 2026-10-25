@@ -33,7 +33,7 @@ production-grade package still needs, and the plan for a full security audit:
   - The server's tickets live 1 second, so `ssl_ticket.c` replaces its key while both isolates use it.
   - A `TlsSession` made on one isolate resumes on the other.
   - In a debug build each isolate makes about 90 rounds in its 2.1 seconds.
-- **ThreadSanitizer.** `tools/tsan.sh` is clean on it in three runs.
+- **ThreadSanitizer.** `tools/tsan.sh` (now `tools/sanitize.sh thread`) is clean on it in three runs.
   - With `ssl_ticket.c`'s lock compiled out, ThreadSanitizer still reported nothing. Outside a key replacement every
     access to the ticket context is a read, and a replacement is ordered by the PSA locks every handshake takes.
   - So the test proves that tickets work across isolates. It does not prove the lock, which rests on Mbed TLS's own
@@ -51,7 +51,13 @@ production-grade package still needs, and the plan for a full security audit:
    - T11: SANs only, with an opt-in CN switch;
    - an independent audit before 1.0;
    - 1.0's criteria.
-2. The audit opens, with the threat model and the sanitizer runs.
+2. **The audit opened 2026-10-25**: [THREAT_MODEL.md](THREAT_MODEL.md) and [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
+   - `tools/tsan.sh` became `tools/sanitize.sh thread|address`.
+   - The address run is clean on macOS arm64 and on Linux aarch64, where LeakSanitizer runs too. It caught both
+     planted bugs.
+   - It found a kama gap (KTLS-5) and two small findings in `ktls_buffer_append` (S-1, S-2).
+   - Next: the fuzz harnesses and the x509-limbo harness, then the hardening that the decisions call for. T1, T11 and
+     T3's fail-closed step change what verifies, so they ship as 0.2.0.
 3. Phase 8, WebAssembly, after the audit's first tools. Its [first steps](#webassembly-phase-8-on-the-mac) are
    unchanged.
 
@@ -186,7 +192,8 @@ would have to be 0.2.0.
   ordering everything before it. With an identity in every round and no head start, five runs before the fix each
   reported only one race: the two `versions(…)` calls meeting.
 
-**ThreadSanitizer.** `tools/tsan.sh` builds the tests with `-fsanitize=thread` in a `select` entry and runs them.
+**ThreadSanitizer.** `tools/tsan.sh` builds the tests with `-fsanitize=thread` in a `select` entry and runs them. It became
+`tools/sanitize.sh thread` on 2026-10-25, beside `address`.
 - kama 0.9.523 refuses build flags in a `select` value; they arrived in 0.9.610. So the entry is not in
   `tests/kama.json`, whose floor is the package's. It is in a manifest the script writes into a temporary directory,
   beside a copy of `tests/src`.
@@ -349,7 +356,7 @@ checked:
 0.9.690's release with zig bundled, CI's toolchain. CI covers Linux x86-64, macOS arm64 and Windows x86-64 once
 pushed. On 2026-10-25 the Mac added the dev compiler's gate (0.9.738) on macOS arm64 and Linux aarch64.
 `tests/src/shared_tickets_test.kama` issues and accepts tickets on two isolates through one shared server
-configuration, and `tools/tsan.sh` is clean on it. ThreadSanitizer cannot see the ticket context's lock, though: see
+configuration, and `tools/sanitize.sh thread` is clean on it. ThreadSanitizer cannot see the ticket context's lock, though: see
 the status at the top.
 
 ### TLS 1.2 (phase 10, planned)

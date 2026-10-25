@@ -8,6 +8,11 @@ is the project-specific third, and it is the one to edit.
 `kama.json` and `tests/kama.json`). A registry version is permanent: a change ships as a new version, and only on the
 maintainer's word.
 
+**The security audit is open**: [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), judged against
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+- A security-relevant defect found while working is recorded there as a finding, with its evidence, before it is fixed.
+- A change to what the package holds, whom it talks to, or what it promises changes the threat model.
+
 - **Name no project this package does not depend on.** Code, comments, docs, the CHANGELOG and commit messages
   name its dependencies (kama and its std, Mbed TLS) and the standards and reference implementations a behavior
   is defined against (an RFC, OpenSSL, libpq's rules), never a package or program that uses this one, sibling
@@ -95,9 +100,15 @@ maintainer's word.
   - `ktls_session_new`, for its checks and the freeze.
 
   A frozen configuration never changes, so a session and its callbacks read it without the lock.
-- **`tools/tsan.sh` runs the tests under ThreadSanitizer.** Run it after a change to anything isolates share. It
-  needs kama ≥ 0.9.610, for build flags in a `select` value, so it writes its own manifest and is not part of the
-  gate.
+- **`tools/sanitize.sh` runs the tests under a sanitizer.** It needs kama ≥ 0.9.610, for build flags in a `select`
+  value, so it writes its own manifest and is not part of the gate.
+  - `thread` is ThreadSanitizer. Run it after a change to anything isolates share.
+  - `address` is AddressSanitizer with UndefinedBehaviorSanitizer, plus LeakSanitizer on Linux (macOS has none). Run it
+    after a change to `csrc/`, on macOS and in `kama-dev`.
+  - `address` leaves out `-fsanitize=function`. kama calls a contract's methods through casted function pointers
+    (`KAMA_GAPS.md` KTLS-5), and that check reports them in std.
+  - Each was shown to catch a planted bug on 2026-10-25: a one-byte over-read in `ktls_copy_out`, and a leaked
+    `ktls_ticket`.
   - Loading a key takes Mbed TLS's PSA locks, which ThreadSanitizer counts as ordering both isolates. A test meant to
     catch a race keeps key loads out of the stretch where the two isolates overlap.
 - **An engine failure in a read, write or flush is an `Other` IoError, and the stream keeps its code.** std's

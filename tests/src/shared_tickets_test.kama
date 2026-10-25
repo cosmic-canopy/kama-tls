@@ -3,11 +3,11 @@
 // server's ticket context (`ssl_ticket.c`, which locks its own state) seals and opens tickets for both at once. Its
 // tickets live 1 second, so `ssl_ticket.c` also replaces its key while both isolates use it; the key it replaces still
 // opens what was sealed under it, so every resumption resumes. And a `TlsSession` made on one isolate resumes on the
-// other. tools/tsan.sh runs this under ThreadSanitizer, which cannot prove the context's lock, though: outside a key
-// replacement, sealing and opening only read the context, and a replacement, once a second, is ordered against the
-// other isolate by the PSA locks every handshake takes. With `ssl_ticket.c`'s lock compiled out it reported nothing
-// (2026-10-25, about 90 rounds an isolate in a debug build). So this is the proof that tickets work across isolates,
-// and the lock rests on Mbed TLS's own review.
+// other. `tools/sanitize.sh thread` runs this under ThreadSanitizer, which cannot prove the context's lock, though:
+// outside a key replacement, sealing and opening only read the context, and a replacement, once a second, is ordered
+// against the other isolate by the PSA locks every handshake takes. With `ssl_ticket.c`'s lock compiled out it reported
+// nothing (2026-10-25, about 90 rounds an isolate in a debug build). So this is the proof that tickets work across
+// isolates, and the lock rests on Mbed TLS's own review.
 import { std::concurrent::Channel, std::concurrent::Sender, std::concurrent::Receiver, std::concurrent::RecvError,
          std::time::Duration, std::time::Instant, std::time::monotonicNow,
          tls::TlsConfig, tls::TlsSession,
