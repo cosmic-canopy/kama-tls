@@ -20,7 +20,36 @@ deleted when the gap closes.
 
 ## OPEN
 
-None.
+### KTLS-4 · MED · A package cannot choose the optimization level of its own `csources`
+
+**What.** In a `--release` build, the vendored C is compiled with the consumer's release flags, which are
+`-O3 -DNDEBUG -ffunction-sections -fdata-sections`. Mbed TLS's SECURITY.md (4.1.1) recommends `-O2` or `-Os` for
+its constant-time code, and calls `-O3` "still likely to be safe but … less scrutinized".
+
+The package cannot ask for `-O2` for itself:
+- A dependency's `cflags` reach every translation unit of the consumer's build.
+- A `csources` entry takes only `path` and `compileFor`.
+
+**Repro**, run on `kama 0.9.741+gec194f69`:
+
+```json
+{ "name": "gapopt", "version": "0.0.0", "kind": "executable", "kama": ">=0.9.690", "entry": "src/main.kama",
+  "csources": [{ "path": "csrc/x.c", "cflags": ["-O2"] }],
+  "modules": { ".": { "visibility": "internal" } } }
+```
+
+```
+kama build kama.json --release
+kama.json: unknown key `cflags` in a `csources` entry — an entry takes `path` and `compileFor`
+```
+
+**The ask.** A level a package states for its own `csources`, which stays inside that package. It is the reverse
+of `debug.optimize`: that one is the root's choice of a higher level for a package in a debug build, while this is
+a package capping its own C in a release build. For example `"csources": [{ "path": …, "optimize": "O2" }]`, or a
+package-wide `"coptimize": "O2"`. A per-entry `cflags` that does not leak to the consumer would also serve.
+
+**Workaround.** None. The README says that release builds compile Mbed TLS at `-O3`, and SECURITY.md (TRIAGE T9)
+will too. This is TRIAGE T6, decided by the maintainer on 2026-10-25: ask kama, and note the level until it ships.
 
 ---
 

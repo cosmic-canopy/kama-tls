@@ -70,6 +70,25 @@ A read or write that fails in the TLS engine rather than the transport answers a
 record that did not authenticate (`TlsError::Session`). A peer that vanishes without a close_notify reads as an
 `UnexpectedEof` `IoError`, never as an orderly end.
 
+## What it does not do
+
+**What Mbed TLS 4.1 does not have is not offered:**
+- OCSP stapling;
+- certificate compression;
+- ECH;
+- EdDSA certificates;
+- post-handshake client authentication;
+- post-quantum key exchange.
+
+Revocation is CRLs. Each is revisited when Mbed TLS gains it.
+
+**Being fixed:**
+- A peer's TLS 1.3 KeyUpdate ends the connection.
+- Name constraints in a CA certificate are not enforced.
+- A host name falls back to the certificate's CN when it has no SAN.
+
+The [ROADMAP](https://github.com/cosmic-canopy/kama-tls/blob/main/docs/ROADMAP.md) has the details and the plan.
+
 ## What is vendored, and why
 
 Mbed TLS 4.1.1 (LTS until March 2029), with its bundled TF-PSA-Crypto, is compiled from source through
@@ -83,6 +102,11 @@ It leaves out the three optional drivers this configuration does not use. It reg
 in `kama.json`, and `third_party/mbedtls/VENDORED` records exactly what was kept. The configuration is
 upstream's default plus a short, commented list of deltas in `csrc/ktls_*_user_config.h`. Upgrading means
 running the script with a new version and reading the diff.
+
+A `--release` build compiles Mbed TLS at the program's release level, `-O3`.
+- Mbed TLS's SECURITY.md recommends `-O2` or `-Os` for its constant-time code, and calls `-O3` "still likely to be
+  safe but … less scrutinized".
+- kama does not yet let a package choose its own C's level.
 
 ## License
 

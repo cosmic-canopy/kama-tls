@@ -45,9 +45,14 @@ production-grade package still needs, and the plan for a full security audit:
   - So the workaround stays. The claim is narrower than it read. Upstream's 1.2.0 has the same code.
 
 **Next** (the maintainer chose TRIAGE §6's order on 2026-10-25):
-1. the maintainer's decisions (TRIAGE §7);
-2. the audit opens, with the threat model and the sanitizer runs;
-3. phase 8, WebAssembly, after the audit's first tools. Its [first steps](#webassembly-phase-8-on-the-mac) are
+1. **The maintainer's decisions, done 2026-10-25.** They are recorded in TRIAGE §7 and under each finding:
+   - T1: an allow-list that callers may only narrow;
+   - T2 and T3: patches carried in the vendored Mbed TLS and offered upstream, with T3 failing closed first;
+   - T11: SANs only, with an opt-in CN switch;
+   - an independent audit before 1.0;
+   - 1.0's criteria.
+2. The audit opens, with the threat model and the sanitizer runs.
+3. Phase 8, WebAssembly, after the audit's first tools. Its [first steps](#webassembly-phase-8-on-the-mac) are
    unchanged.
 
 **WebAssembly (phase 8) is on the Mac.** The maintainer moved phase 8 to the Mac on 2026-10-22.
@@ -580,3 +585,17 @@ verifier knows more:
   session and connect again.
 - **A server that asks for client certificates issues no session tickets.** OpenSSL keeps the client's certificate in
   its tickets; Mbed TLS's TLS 1.3 ticket has no room for it (see [Session resumption](#session-resumption)).
+- **What Mbed TLS 4.1.1 does not have is not offered:**
+  - OCSP stapling;
+  - certificate compression;
+  - ECH;
+  - EdDSA certificates;
+  - post-handshake client authentication;
+  - post-quantum key exchange (X25519MLKEM768).
+
+  Revocation is CRLs. The maintainer decided on 2026-10-25 to keep these as known differences, and to revisit each when
+  Mbed TLS gains it. Post-quantum has a deadline instead (TRIAGE T4).
+- **Being fixed** (TRIAGE §6, decided 2026-10-25):
+  - **A peer's TLS 1.3 KeyUpdate ends the connection**, and ktls never sends one (T2).
+  - **Name constraints are not enforced** (T3). A critical one fails the chain, and a non-critical one is ignored.
+  - **A host name falls back to the certificate's CN** when it has no SAN (T11).

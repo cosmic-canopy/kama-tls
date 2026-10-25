@@ -1,6 +1,7 @@
 # Triage: what remains, and the security audit
 
-Prepared on 2026-10-24, for the next session and the maintainer. Each fact here was read that day from the tree, the
+Prepared on 2026-10-24, for the next session and the maintainer. The maintainer's decisions were recorded on 2026-10-25
+(§7). Each fact here was read that day from the tree, the
 vendored sources, or upstream's releases. A claim about another TLS stack carries its source.
 - **Decide** marks a question only the maintainer settles.
 - **T-n** marks a finding already in hand, which becomes an audit finding once the audit opens.
@@ -82,9 +83,12 @@ From the ROADMAP's "On the Mac, next":
     AEAD suites.
   - The TLS 1.2 key exchanges are all ECDHE, which is good: there is no RSA key transport and no finite-field DHE.
     The PSK suites apply only when a PSK is configured, and none ever is.
-  - **Decide** an allow-list, and whether callers may change it. Proposed:
-    - TLS 1.3: AES-GCM and ChaCha20-Poly1305;
-    - TLS 1.2: ECDHE-ECDSA and ECDHE-RSA with AES-GCM or ChaCha20-Poly1305.
+  - **Decided (the maintainer, 2026-10-25):** an allow-list that callers may only narrow, as rustls offers only safe suites.
+    - By default:
+      - TLS 1.3: AES-GCM and ChaCha20-Poly1305;
+      - TLS 1.2: ECDHE-ECDSA and ECDHE-RSA with AES-GCM or ChaCha20-Poly1305.
+    - A setter chooses a subset of that list, and of the groups and signature algorithms. It never adds CBC or
+      CCM-8 back.
 - **T2. A peer's TLS 1.3 KeyUpdate ends the connection, and ktls cannot send one.**
   - `ssl_tls13_handle_hs_message_post_handshake` (`library/ssl_msg.c`) accepts a NewSessionTicket to a client and
     "Fail[s] in all other cases" with `MBEDTLS_ERR_SSL_UNEXPECTED_MESSAGE`.
@@ -96,8 +100,14 @@ From the ROADMAP's "On the Mac, next":
   - Upstream tracks it as [issue #10881](https://github.com/Mbed-TLS/mbedtls/issues/10881), opened 2026-08-06 and
     still open.
   - **First step:** reproduce it against `openssl s_server`'s `k` command (send a KeyUpdate).
-  - **Decide** the remedy: carry a patch, though vendoring is byte-identical today; wait for upstream; or document a
-    known difference.
+  - **Decided (the maintainer, 2026-10-25):** carry a patch to the vendored Mbed TLS, and offer it upstream.
+    - The patch answers a peer's KeyUpdate, including `update_requested`.
+    - It lets ktls rekey before its own key reaches RFC 8446 §5.5's limit.
+    - It is dropped once a Mbed TLS release has the fix.
+    - Documenting the failure was not production grade: every reference stack answers, and the issue had no
+      comment, assignee or PR on 2026-10-25.
+    - Vendoring becomes 4.1.1 plus named patches. `tools/vendor-mbedtls.sh` applies each one after the tarball's hash
+      check, each patch carries its reason, and the audit reviews it.
 - **T3. Name constraints are not enforced, and a non-critical one is ignored.** Mbed TLS 4.1.1 defines only the
   extension's flag (`MBEDTLS_X509_EXT_NAME_CONSTRAINTS`) and does not parse it (`library/x509_crt.c`, lines
   936–956). So:
@@ -108,8 +118,19 @@ From the ROADMAP's "On the Mac, next":
   - Upstream has [issue #8759](https://github.com/Mbed-TLS/mbedtls/issues/8759) and
     [PR #9894](https://github.com/Mbed-TLS/mbedtls/pull/9894), both open.
   - x509-limbo and BetterTLS show which cases.
-  - **Decide**: ktls could enforce them itself, through `mbedtls_x509_crt_parse_der_with_ext_cb` and its verify
-    callback.
+  - **Decided (the maintainer, 2026-10-25):** both halves, staged.
+    1. **Now: fail closed.** ktls's verify callback refuses any chain whose CA certificate carries nameConstraints,
+       which closes the bypass.
+    2. **Before 1.0: enforcement, as a carried patch offered upstream.**
+       - The patch parses the extension and enforces dNSName, iPAddress, directoryName and rfc822Name constraints.
+         It fails closed on any other name form.
+       - The evidence is x509-limbo and BetterTLS.
+       - It must be a patch, because a critical constraint fails the peer's chain inside Mbed TLS's parser, before
+         any ktls callback runs. `parse_der_with_ext_cb` reaches only the certificates ktls loads itself.
+       - Upstream will not supply it soon. Issue #8759 has been open since 2024-01, and PR #9894 has been labelled
+         needs-work since 2025-01.
+    - The bar is a general-purpose library. Technically constrained sub-CAs are a category the CA/Browser Forum's
+      Baseline Requirements recognise, and enterprise PKIs use them.
 - **T4. No post-quantum key exchange.** Neither TF-PSA-Crypto 1.1.1 nor Mbed TLS 4.1.1's TLS has ML-KEM.
   - The default groups are X25519, P-256, P-384, X448 and P-521.
   - X25519MLKEM768 became [RFC 10024](https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/), a Proposed
@@ -117,6 +138,8 @@ From the ROADMAP's "On the Mac, next":
   - An Mbed TLS maintainer wrote on 2026-07-20 that ML-KEM (mlkem-native) is planned, with no date
     ([issue #10834](https://github.com/Mbed-TLS/mbedtls/issues/10834#issuecomment-5022136605)).
   - This depends on upstream; see §4 for what the other stacks offer by default.
+  - **Decided (the maintainer, 2026-10-25):** upstream, with a deadline. If Mbed TLS has not shipped ML-KEM by the time the audit's fixes are in, ktls
+    vendors mlkem-native and carries a TLS 1.3 key-share patch itself, offered upstream.
 - **T5. Absent from Mbed TLS 4.1.1:**
   - OCSP stapling: only the `status_request` extension's number is defined;
   - certificate compression;
@@ -125,13 +148,16 @@ From the ROADMAP's "On the Mac, next":
   - post-handshake authentication.
 
   So revocation stays CRLs, with phase 12 for the system's view.
+
+  **Decided (the maintainer, 2026-10-25):** known differences. They are listed in the README and ROADMAP, and each is revisited when Mbed TLS gains it.
 - **T6. Release builds compile the vendored C at `-O3`.** kama's release flags are
   `-O3 -DNDEBUG -ffunction-sections -fdata-sections`.
   - Mbed TLS's SECURITY.md (4.1.1) recommends `-O2` or `-Os` for its constant-time code, and calls `-O3` "still
     likely to be safe but … less scrutinized".
   - A dependency's `cflags` reach every translation unit of a consumer, so the package cannot just add `-O2`.
-  - **Decide**: ask kama for a per-package optimisation level, the reverse of `debug.optimize`, or accept it with a
-    note.
+  - **Decided (the maintainer, 2026-10-25):** ask kama for it, and note the level until it ships.
+    - The request is `KAMA_GAPS.md` KTLS-4: a `csources` entry refuses its own `cflags`, checked on 0.9.741.
+    - The README states the level, and SECURITY.md will.
 - **T7. Secrets that reach kama memory are not wiped.** The C side wipes:
   - its record buffers;
   - key files and PEM copies;
@@ -143,14 +169,27 @@ From the ROADMAP's "On the Mac, next":
   - `takeKeyLog()`'s strings;
   - the plaintext a caller reads.
 
-  **Decide** what the API promises: a note, or a type that wipes on drop.
+  **Decided (the maintainer, 2026-10-25):** document it now, and design wiping for what crosses into kama. The maintainer wants it wiped if it can
+  be.
+  - The API docs and SECURITY.md say what is wiped and what becomes the caller's.
+  - The audit's area E designs the wiping, for the maintainer to review before it ships. Candidates:
+    - a `wipe` over a caller's bytes, through `mbedtls_platform_zeroize`;
+    - caller-buffer forms of `tlsExporter()` and `takeKeyLog()`;
+    - a wiping type, or one from kama's std.
+  - Area E also finds every copy the kama side leaves behind. `bytesFrom`'s grow-and-retry loops reallocate, and a
+    reallocation can leave the old bytes in freed memory.
 - **T8. API footguns to review.**
   - `type enum Verify { None, Chain, Full }` carries no warning of its own.
   - `logKeys()`.
   - `requestClientCertificate()`, which completes whatever the client sends.
   - `Verify::Chain` with no name.
-  - 46 of the 53 public methods are `unsafe fn`, and so are the constructors. Whether each needs to be is an API
-    question for 1.0.
+  - 46 of the 53 public methods are `unsafe fn`, and so are the constructors.
+    - This is not an API question. kama's `unsafe` marks the body as a trusted region and puts no obligation on the
+      caller (SPEC, "`unsafe` marks the BODY, not the caller"), so removing it breaks no caller.
+    - Only indexing or storing through a raw pointer needs it; an `extern fn` call does not.
+    - **Decided (the maintainer, 2026-10-25):** shrink the trusted region in the audit's area G. A method keeps `unsafe` only if its own body touches a raw
+      pointer, and that work moves into small private helpers. Then `grep 'unsafe fn'` lists exactly what the audit
+      reads.
 - **T9. No security policy.** There is no `SECURITY.md`, which would say:
   - how to report;
   - which versions get fixes;
@@ -164,7 +203,10 @@ From the ROADMAP's "On the Mac, next":
   - Go and rustls never fall back, and OpenSSL 4.1.0 stopped by default.
   - The CA/Browser Forum has required SANs for years, so a fallback mostly lets through certificates that would be
     refused elsewhere.
-  - **Decide**: keep the fallback, or refuse it, perhaps behind a compatibility switch.
+  - **Decided (the maintainer, 2026-10-25):** SANs only by default, with an opt-in switch for the CN fallback.
+    - By default, `Verify::Full` and the SNI choice use subjectAltNames alone.
+    - A `TlsConfig` setter brings back RFC 6125 §6.4.4's fallback. libpq's verify-full still falls back, and the
+      PostgreSQL docs make server certificates with only a CN.
 
 ## 4. Against production TLS stacks
 
@@ -262,18 +304,19 @@ offers.
 - T9: `SECURITY.md`.
 - T11: CN fallback.
 
-**P1: what production users expect next.**
-- **The caller's verification hook**, through `mbedtls_ssl_set_verify`, with SPKI pinning as its common use. Every
-  other stack offers one.
-- **Caller-supplied ticket keys**, through `mbedtls_ssl_ticket_rotate`, so servers behind a load balancer resume each
-  other's sessions.
-- **Choosing a whole configuration per handshake**: ALPN, client auth and versions by SNI, as Go's
-  `GetConfigForClient` and rustls's `Acceptor` do.
-- **Phase 10**, TLS 1.2 resumption.
-- **Phase 12**, OS verification.
-- **Post-quantum key exchange (T4)**, as soon as Mbed TLS ships ML-KEM.
-- **What a session reports**: the negotiated group and signature scheme, and the peer's whole chain, not only the
-  leaf.
+**P1: what production users expect next**, in the order the maintainer decided on 2026-10-25:
+1. **The caller's verification hook**, through `mbedtls_ssl_set_verify`, with SPKI pinning as its common use. Every
+   other stack offers one.
+2. **What a session reports**: the negotiated group and signature scheme, and the peer's whole chain, not only the
+   leaf.
+3. **Phase 10**, TLS 1.2 resumption.
+4. **Caller-supplied ticket keys**, through `mbedtls_ssl_ticket_rotate`, so servers behind a load balancer resume each
+   other's sessions.
+5. **Choosing a whole configuration per handshake**: ALPN, client auth and versions by SNI, as Go's
+   `GetConfigForClient` and rustls's `Acceptor` do.
+6. **Phase 12**, OS verification.
+
+**Post-quantum key exchange (T4)** follows its own deadline: Mbed TLS's ML-KEM, or ours once the audit's fixes are in.
 
 **P2.**
 - Exposing max fragment length, and turning the record size limit on, for constrained peers.
@@ -303,7 +346,9 @@ TLS's own code is reviewed upstream; here it is in scope only as configured, cal
 - The tools below, kept in `tools/` and documented in `AGENTS.tls.md`.
 
 **Internal and external.** These sessions can do a thorough internal review. A production claim is usually backed by
-an independent one. **Decide** whether to commission one before 1.0, and when.
+an independent one. **Decided (the maintainer, 2026-10-25):** commission one before 1.0, once the internal audit's High and Critical findings are
+fixed and the T2 and T3 patches are in. It reviews ktls's glue, the carried patches and the configuration, and its
+findings gate 1.0.
 
 ### 5.1 Threat model, written first
 
@@ -383,7 +428,10 @@ an independent one. **Decide** whether to commission one before 1.0, and when.
 - ALPN: the server's choice must be one the client offered;
 - extended master secret, and record and fragment limits;
 - fragmented and oversized handshake messages;
-- unexpected post-handshake messages;
+- unexpected post-handshake messages. Two upstream issues are open, both from 2026-08:
+  - [#10890](https://github.com/Mbed-TLS/mbedtls/issues/10890): such a message closes without a visible
+    `unexpected_message` alert;
+  - [#10708](https://github.com/Mbed-TLS/mbedtls/issues/10708): a handshake message may span a key change;
 - alerts.
 
 **D. Resumption (phase 9).**
@@ -395,7 +443,9 @@ an independent one. **Decide** whether to commission one before 1.0, and when.
   - a ticket from one TLS version presented in the other;
   - the client's lifetime clamp.
 - **A resumed session's verification state:** what reads `SKIP_VERIFY` and what that means to a caller.
-- **`TlsSession`:** wiped on drop, and moved between isolates.
+- **`TlsSession`:** wiped on drop, and moved between isolates. Upstream
+  [#10916](https://github.com/Mbed-TLS/mbedtls/issues/10916) (2026-08, open) says TLS 1.3 application traffic secrets
+  survive in an exported session after the connection ends. Check what ktls's kept session holds, and for how long.
 
 **E. Secrets.**
 - Wiping on every path:
@@ -463,32 +513,61 @@ upstream's, and are not a re-run of it.
 
 ## 6. Order of work
 
-1. **Housekeeping:** §2's items 1, 2 and 5.
-2. **The maintainer's decisions** in §7, before code that depends on them.
+1. **Housekeeping:** §2's items 1, 2 and 5. **Done 2026-10-25.**
+2. **The maintainer's decisions** in §7, before code that depends on them. **Done 2026-10-25.**
 3. **The audit:**
    1. the threat model;
-   2. the tools: asan.sh first, then the fuzz harnesses, the x509-limbo harness and the TCP server for tlsfuzzer;
+   2. the tools: the AddressSanitizer run first, then the fuzz harnesses, the x509-limbo harness and the TCP server
+      for tlsfuzzer;
    3. areas A to K;
    4. findings, then fixes, each a patch release with its regression test.
-4. **The hardening the decisions call for:** T1's allow-list, T2's remedy, T3, T11, `SECURITY.md`, and the CI pins.
-5. **Phases 8, 10, 12 and 11**, interleaved by need.
-6. **1.0:** the criteria in §7, item 12.
+4. **The hardening the decisions call for:**
+   - T1's allow-list, with its narrowing setter;
+   - T11: SANs only, with the CN switch;
+   - T3 failing closed;
+   - `SECURITY.md` (T9) and the CI pins (T10);
+   - `tools/vendor-mbedtls.sh` learning to apply named patches, then T2's KeyUpdate patch and T3's enforcement patch,
+     each offered upstream.
+
+   T1, T11 and T3's first step change what verifies and what is negotiated, so they ship together as 0.2.0.
+5. **The independent audit**, once step 3's High and Critical findings are fixed and step 4's patches are in.
+6. **P1, in the decided order (§4), and phases 8, 10, 12 and 11.**
+   - Phases 8 and 10 come before 1.0.
+   - T4's deadline falls when step 3's fixes are in.
+7. **1.0:** the criteria in §7, item 12.
 
 ## 7. Decisions for the maintainer
 
-1. **Cipher suites (T1):** the allow-list, and whether callers may set suites, groups and signature algorithms.
-2. **KeyUpdate (T2):** carry a patch to Mbed TLS, wait for upstream, or document a known difference.
-3. **Name constraints (T3):** enforce them in ktls, or keep refusing a constrained CA.
-4. **Post-quantum (T4):** wait for upstream, and watch its roadmap.
-5. **OCSP and the other absences (T5):** accept them as known differences.
-6. **The optimisation level (T6):** ask kama for a per-package level, or accept `-O3` with a note.
-7. **Secrets in kama memory (T7):** what the API promises.
-8. **`unsafe` on the public API (T8),** before 1.0.
-9. **An independent audit (§5):** whether, and when.
-10. **CN fallback (T11):** keep it, or refuse it.
-11. **The P1 list in §4:** its order.
-12. **What 1.0 means.** Proposed:
-    - the audit's High and Critical findings fixed;
-    - T1, T2, T3, T9 and T11 settled;
+All twelve were decided by the maintainer on 2026-10-25. Each is also recorded under its finding.
+1. **Cipher suites (T1):** an allow-list that callers may only narrow, covering suites, groups and signature
+   algorithms.
+2. **KeyUpdate (T2):** carry a patch that answers and rekeys, and offer it upstream.
+3. **Name constraints (T3):** fail closed now, and enforce through a carried patch before 1.0.
+4. **Post-quantum (T4):** upstream, with a deadline; then mlkem-native and a patch of our own.
+5. **OCSP and the other absences (T5):** known differences, revisited as Mbed TLS gains each.
+6. **The optimisation level (T6):** ask kama (KTLS-4), and note `-O3` meanwhile.
+7. **Secrets in kama memory (T7):** document now; area E designs wiping for what crosses into kama, for the
+   maintainer's review.
+8. **`unsafe` on the public API (T8):** not an API question. Shrink the trusted region in area G.
+9. **An independent audit (§5):** before 1.0, after the internal audit's High and Critical fixes and the T2 and T3
+   patches.
+10. **CN fallback (T11):** SANs only by default, with an opt-in switch.
+11. **The P1 list in §4:** in the order below.
+    1. the caller's verification hook, with SPKI pinning;
+    2. what a session reports;
+    3. phase 10;
+    4. caller-supplied ticket keys;
+    5. a whole configuration per handshake;
+    6. phase 12.
+
+    Post-quantum follows T4's deadline.
+12. **What 1.0 means:**
+    - the internal audit's High and Critical findings fixed;
+    - T1's allow-list and T11 shipped;
+    - T3 failing closed and enforced;
+    - T2's patch in;
+    - `SECURITY.md`;
     - phases 8 and 10 done;
+    - the independent audit's findings addressed;
+    - T7's wiping design decided;
     - the API reviewed for stability.
