@@ -111,6 +111,30 @@ maintainer's word.
     `ktls_ticket`.
   - Loading a key takes Mbed TLS's PSA locks, which ThreadSanitizer counts as ordering both isolates. A test meant to
     catch a race keeps key loads out of the stretch where the two isolates overlap.
+- **The audit's harnesses are C programs over this package's C, built without kama by `tools/build-c.sh`.** It reads
+  the vendored sources and include path from `kama.json`, and caches the objects in `out/c/<system>-<machine>-<flavor>/`.
+  - A harness's configuration header `#include`s `csrc/ktls_crypto_user_config.h` and adds only its own deltas, each
+    with its reason. So the package's configuration is what gets tested. Those deltas never ship, and never touch what
+    `ktls.c`'s `#error` guards test.
+  - A harness that needs ktls's private state is one translation unit that `#include`s `csrc/ktls.c`, and is never
+    linked with another copy.
+- **`tools/limbo.sh` runs x509-limbo**, the shared X.509 path-validation suite, and checks the answers against
+  `tools/limbo/expected.txt`. CI's `limbo` job runs it. Run it after any change to verification.
+  - `limbo.json` is pinned by commit and SHA-256 in the script.
+  - `tools/limbo/limbo.c` verifies each testcase as a ktls client verifies a server's chain:
+    - ktls's setters and session;
+    - the chain parsed as the TLS 1.3 handshake parses it;
+    - the verdict from `mbedtls_ssl_verify_certificate`, the handshake's own verify step, on a fresh session;
+    - the validation time through `MBEDTLS_PLATFORM_TIME_ALT`.
+  - The session must stay TLS 1.3. The TLS 1.2 usage check reads the ciphersuite, which is NULL there.
+  - In the baseline:
+    - an `accepts` line (ktls accepts what limbo refuses) names one testcase and a finding;
+    - a `refuses` line may be a pattern;
+    - every line must match a testcase.
+
+    A change that moves an answer moves a line, in the same commit.
+  - It runs on macOS, and in `kama-dev` with `podman run --rm -v "$PWD":/w -w /w localhost/kama-dev tools/limbo.sh`.
+    It needs clang, python3 and curl.
 - **An engine failure in a read, write or flush is an `Other` IoError, and the stream keeps its code.** std's
   `IoError` is a kind plus an OS code, and only std can attach a code, so the engine's cannot ride in it.
   `TlsStream.tlsError()` rebuilds the `TlsError` from the kept code: `Certificate` or `Handshake` before the

@@ -56,8 +56,16 @@ production-grade package still needs, and the plan for a full security audit:
    - The address run is clean on macOS arm64 and on Linux aarch64, where LeakSanitizer runs too. It caught both
      planted bugs.
    - It found a kama gap (KTLS-5) and two small findings in `ktls_buffer_append` (S-1, S-2).
-   - Next: the fuzz harnesses and the x509-limbo harness, then the hardening that the decisions call for. T1, T11 and
-     T3's fail-closed step change what verifies, so they ship as 0.2.0.
+   - **x509-limbo, 2026-10-26** (`tools/limbo.sh`, the first harness for Mbed TLS):
+     - all 9,802 testcases ran, with no sanitizer report, on macOS arm64 and Linux aarch64;
+     - CI's new `limbo` job holds the answers to `tools/limbo/expected.txt`;
+     - it confirmed T3 (800 valid chains refused; enforcement never tested) and T11;
+     - it found **S-7 (High)**: an intermediate's EKU is not checked, so a CA restricted to S/MIME can issue a TLS
+       certificate that ktls accepts. The fix is a check in ktls's verify callback, and belongs in 0.2.0 beside T3;
+       that is for the maintainer to confirm.
+     - it also found S-5, S-6, S-8, S-10 and S-11 (Low or Info), and S-9, which is not a defect.
+   - Next: the fuzz harnesses, then the hardening that the decisions call for. T1, T11 and T3's fail-closed step change
+     what verifies, so they ship as 0.2.0.
 3. Phase 8, WebAssembly, after the audit's first tools. Its [first steps](#webassembly-phase-8-on-the-mac) are
    unchanged.
 

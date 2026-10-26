@@ -4,6 +4,9 @@
 # AND release. Mbed TLS is vendored and compiled through `csources`, so nothing is installed on the runner
 # for the package itself. The test PKI needs OpenSSL 3 (tools/gen-certs.sh says why), which the Linux image
 # has, macOS has through Homebrew rather than as /usr/bin/openssl, and Windows has in Git Bash.
+#
+# The limbo job runs x509-limbo against the package's certificate verification (tools/limbo.sh) and fails when an
+# answer drifts from tools/limbo/expected.txt. It needs clang and python3, not kama. Its action is pinned by commit.
 
 name: ci
 
@@ -72,3 +75,21 @@ jobs:
 
       - name: Test
         run: tools/test.sh
+
+  limbo:
+    name: limbo (linux-x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # AddressSanitizer's shadow memory needs the address-space randomisation that LLVM supports (runner-images #9491).
+      - name: ASLR for AddressSanitizer
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Version
+        run: |
+          clang --version | head -1
+          python3 --version
+
+      - name: x509-limbo
+        run: tools/limbo.sh

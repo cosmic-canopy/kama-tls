@@ -22,7 +22,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | `tools/sanitize.sh thread` | built (it was `tools/tsan.sh`) | 2026-10-25, macOS arm64, kama 0.9.738: clean, three runs, with `shared_tickets_test`. With `ssl_ticket.c`'s lock compiled out it still reported nothing: see S-3. |
 | `tools/sanitize.sh address` | built 2026-10-25 | 2026-10-25, kama 0.9.741: clean on macOS arm64 (Apple clang 21: ASan and UBSan) and on Linux aarch64 in `kama-dev` (clang 18: ASan, UBSan and LSan). Two planted bugs were caught: a one-byte over-read in `ktls_copy_out`, reached from `ktls_exporter`, and a leaked `ktls_ticket`. `-fsanitize=function` is left out because of S-4. |
 | Fuzz harnesses (libFuzzer on `ktls.h`'s buffer API) | not started | |
-| x509-limbo harness | not started | It will be the first for Mbed TLS, and T3's evidence. |
+| `tools/limbo.sh` (x509-limbo) | built 2026-10-26 | x509-limbo at `1080e565`, 9,802 testcases. 2026-10-26: no internal error and no sanitizer report, under ASan and UBSan on macOS arm64 (Apple clang 21) and under ASan, UBSan and LSan on Linux aarch64 in `kama-dev` (clang 18). The answers: 8,923 agree, 47 accept what limbo refuses, 816 refuse what it accepts, 16 skipped, none hang. Every disagreement is in `tools/limbo/expected.txt` with its finding. Shown to catch a harness that ignores the validation time, a baseline missing a line, and a stale line. The first harness for Mbed TLS (x509-limbo issue #168). |
 | TCP server for tlsfuzzer, testssl.sh, TLS-Anvil | not started | |
 | BoGo shim | not started | |
 | Interop matrix (OpenSSL, Go, rustls) | not started | Phases 4, 5 and 9 each checked OpenSSL once, by hand. |
@@ -32,7 +32,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | Area | State | Notes |
 |---|---|---|
 | A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. Read so far: `ktls_buffer_append` (S-2). |
-| B. Certificate verification | not started | T3, T11. The x509-limbo harness first. |
+| B. Certificate verification | in progress | `tools/limbo.sh` built and run: T3 and T11 confirmed, S-5, S-7 to S-11. Next: ktls's own rules beside it (TRIAGE §5.2 B). |
 | C. The protocol | not started | T1, T2. Upstream #10890 and #10708 are to check. |
 | D. Resumption | in progress | `shared_tickets_test`. Upstream #10916 is to check against `TlsSession`. |
 | E. Secrets | in progress | S-1. The wiping design for what crosses into kama (T7). |
@@ -41,7 +41,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | H. Configuration and build | not started | T6 (KTLS-4). |
 | I. Supply chain | not started | T10. The patch mechanism for T2 and T3. |
 | J. Platform specifics | not started | |
-| K. The API and its docs | not started | T8's footguns, T9. |
+| K. The API and its docs | not started | T8's footguns, T9, S-6. |
 
 ## Findings
 
@@ -52,17 +52,35 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 | ID | Severity | Area | Finding | Decision | State |
 |---|---|---|---|---|---|
-| T3 | **High** | B | A non-critical nameConstraints is ignored, so a constrained CA can issue for any name, and that is accepted under `Verify::Full`. A critical one fails the chain. | Fail closed now. Enforce before 1.0, as a carried patch. | decided |
+| T3 | **High** | B | A non-critical nameConstraints is ignored, so a constrained CA can issue for any name, and that is accepted under `Verify::Full`. A critical one fails the chain. x509-limbo, 2026-10-26: see the note below. | Fail closed now. Enforce before 1.0, as a carried patch. | decided |
 | T2 | Medium | C | A peer's TLS 1.3 KeyUpdate ends the connection (interop). ktls cannot rekey, so its own key could pass RFC 8446 §5.5's limit on a very long connection. | Carry a patch that answers and rekeys, and offer it upstream. | decided |
-| T11 | Low | B | With no SAN, a host name is matched against the CN. The certificate must still chain to a trusted CA and name the host. | SANs only by default, with an opt-in CN switch. | decided |
+| T11 | Low | B | With no SAN, a host name is matched against the CN. The certificate must still chain to a trusted CA and name the host. x509-limbo: `webpki::san::no-san` and `bettertls::nameconstraints::tc736` are accepted, which Go, rustls-webpki and pyca refuse. The fix must also change the server's SNI choice (S-5). | SANs only by default, with an opt-in CN switch. | decided |
 | T1 | Low | C | Weak and legacy suites are offered: CCM_8, and CBC with HMAC-SHA1. The handshake's integrity stops a forced downgrade, so a peer has to choose them. | An allow-list that callers may only narrow. | decided |
 | T6 | Low | H | The vendored C is built at `-O3` in release, where Mbed TLS recommends `-O2` for its constant-time code. | Ask kama (KTLS-4); state `-O3` meanwhile. | decided |
 | T7 | Low | E | What crosses into kama is not wiped: exporter values, key-log strings, plaintext. | Document now; area E designs the wiping, for the maintainer's review. | decided |
 | T9 | Low | K | There is no `SECURITY.md`. | Write it (TRIAGE §6.4). | open |
-| T10 | Low | I | CI pins `actions/checkout` by tag, and fetches `install.sh` unpinned. | Pin both (TRIAGE §6.4). | open |
+| T10 | Low | I | CI pins `actions/checkout` by tag, and fetches `install.sh` unpinned. The `limbo` job (2026-10-26) pins its checkout by commit from the start; the `test` job is still to do. | Pin both (TRIAGE §6.4). | open |
 | T4 | Info | C | No post-quantum key exchange. | Upstream, with a deadline. | decided |
 | T5 | Info | — | No OCSP stapling, certificate compression, ECH, EdDSA certificates or post-handshake auth. | Known differences. | decided |
 | T8 | Info | G, K | 46 of 53 public methods are `unsafe fn`. That is not an API question, since kama's `unsafe` marks the body. | Shrink the trusted region in area G. | decided |
+
+**T3 and x509-limbo (2026-10-26).**
+- **The interop half is confirmed:** 800 valid chains are refused because a certificate has a critical nameConstraints.
+  - Those are 781 BetterTLS name-constraint testcases, 12 `rfc5280::nc`, one `webpki::nc` and 6 BetterTLS
+    path-building testcases whose pool holds a constrained cross-certificate.
+  - pyca accepts all 800. Go accepts all but 3, and rustls-webpki all but 2.
+- **The suite cannot show the security half yet.**
+  - Of the 8,709 BetterTLS name-constraint testcases where ktls answers as limbo expects, 8,597 are refused while
+    parsing, for the constraint's criticality. Only 73 are refused by verification. No constraint is ever evaluated.
+  - The two non-critical testcases, `rfc5280::nc::permitted-dns-match-noncritical` and `not-allowed-in-ee-noncritical`,
+    permit the name, so accepting them is not T3.
+  - So the fail-closed step needs a regression test of its own: a CA whose non-critical constraint excludes the name,
+    from `tools/gen-certs.sh`. After the enforcement patch, the 9,491 BetterTLS testcases become the evidence.
+- **The fail-closed step cannot test Mbed TLS's bit.** `MBEDTLS_X509_EXT_NAME_CONSTRAINTS` (`x509.h:176`) is never set,
+  because the OID is not in Mbed TLS's table, and only a known OID sets its bit (`x509_crt.c:936-965`).
+  - So the check scans the certificate's raw extensions (`crt->v3_ext`) for 2.5.29.30.
+  - A trust anchor with a critical constraint is skipped while loading, and only the count of skipped certificates
+    says so.
 
 ### Found by this audit
 
@@ -110,6 +128,108 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   on every ABI kama targets.
 - **Workaround:** `sanitize.sh address` leaves out `-fsanitize=function`, until kama fixes it.
 - **State:** open in kama.
+
+#### S-5 · Low · B · A server chooses an identity by its CN when its client would not
+
+- **Evidence:** `ktls_identity_covers` (`csrc/ktls.c:865-883`), which scores identities for the SNI name, falls back
+  to the subject CNs when the leaf has no *dNSName* SAN. Mbed TLS's name check, which a ktls client runs, falls back
+  to the CNs only when the certificate has no SAN extension at all (`x509_crt.c:2963-2985`).
+- **Reach:** a server holding several identities, one of them a certificate with IP SANs only and a host name in its
+  CN. A client asking for that name is served the certificate, and a ktls client then refuses it. Read on
+  2026-10-26, not run.
+- **Fix:** one rule on both sides. T11 makes it "SANs only" by default; its opt-in CN switch must use Mbed TLS's
+  rule ("no SAN extension") on the server too.
+- **Regression test:** an identity with IP SANs only and a CN, in `identities_test`, with T11.
+- **State:** open, with T11 (0.2.0).
+
+#### S-6 · Info · K · A certificate refused for a critical extension reads "UNKNOWN ERROR CODE (0062)"
+
+- **Evidence:** in Mbed TLS 4, `MBEDTLS_ERROR_ADD` keeps only the low-level code (`error_common.h:66-73`). So a
+  certificate with a critical extension Mbed TLS does not know (nameConstraints among them) is refused with
+  `MBEDTLS_ERR_ASN1_UNEXPECTED_TAG` alone (`x509_crt.c:952-955`).
+  - `mbedtls_strerror` has no text for TF-PSA-Crypto's ASN.1 codes, and `ktls_known_text` has none either. So
+    `ktls_error_text` gives "UNKNOWN ERROR CODE (0062)".
+  - It is the text of 9,406 of the 9,802 x509-limbo answers, for certificates, trust anchors and CRLs alike.
+- **What it means:** a caller shows its user words that say nothing. A certificate with an extension the library does
+  not know cannot be told from a malformed one.
+- **Fix:** words in `ktls_known_text` for the ASN.1 codes.
+- **Regression test:** a `words_test` case for -0x62.
+- **State:** open.
+
+#### S-7 · High · B · An intermediate's extended key usage is not checked
+
+- **Evidence:** x509-limbo, 2026-10-26: `bettertls::pathbuilding::tc5`, `tc12`, `tc38`, `tc71` and `tc77` are accepted.
+  The only path of each runs through an intermediate whose EKU is E-mail Protection.
+  - Mbed TLS checks EKU on the leaf alone (`mbedtls_ssl_check_cert_usage`, `ssl_tls.c:8694-8705`). ktls's verify
+    callback adds no check.
+  - Go, rustls-webpki, GnuTLS and pyca refuse all five.
+  - OpenSSL refuses them in a handshake, where it sets the SSL-server purpose, and its purpose check covers each CA.
+    x509-limbo's OpenSSL harness accepts them only because it sets no purpose when the testcase lists no EKU.
+- **What an attacker gains:** an intermediate restricted by EKU to another use (S/MIME, client authentication,
+  document signing) can issue a TLS server certificate that a ktls client accepts under `Verify::Full`.
+  - The CA/Browser Forum counts such an intermediate as technically constrained, and does not audit it for TLS
+    issuance.
+  - So this is the EKU half of what T3 is for name constraints, and rated alike.
+  - The same holds for a client's chain at a server, with clientAuth.
+- **Fix:** in `ktls_verify_cb`, at depth above 0, a certificate with an EKU extension must list the role's usage
+  (serverAuth for a client, clientAuth for a server) or anyExtendedKeyUsage. Otherwise the certificate is flagged.
+  - It needs no patch to Mbed TLS.
+  - It changes what verifies, so it ships with T1, T11 and T3 in 0.2.0.
+- **Regression test:** the five testcases leave `tools/limbo/expected.txt`. A CA with EKU emailProtection from
+  `tools/gen-certs.sh`, in `handshake_test`.
+- **State:** open (0.2.0).
+
+#### S-8 · Low · B · Profile rules that Go or rustls-webpki enforce and Mbed TLS does not
+
+- **Evidence:** x509-limbo, 2026-10-26, compared with x509-limbo.com's results for the other harnesses:
+  - `rfc5280::aki::critical-aki` and `rfc5280::ski::critical-ski`: a critical AKI or SKI (Go refuses);
+  - `webpki::san::public-suffix-wildcard-san`: a `*.com`-style wildcard (rustls-webpki, OpenSSL and GnuTLS refuse);
+  - `webpki::v1-cert`: a version 1 leaf (Go and rustls-webpki refuse);
+  - `webpki::ee-basicconstraints-ca`: a leaf with cA set (rustls-webpki refuses);
+  - `webpki::malformed-aia` (Go refuses).
+- **Reach:** each needs a trusted CA to issue the certificate. So each is defence in depth, not a path to
+  impersonation. The public-suffix wildcard is the one that widens what a mis-issued certificate covers.
+- **Fix:** to be decided with T11's name rules (0.2.0); the wildcard rule first.
+- **State:** open.
+
+#### S-9 · Info · B · Not a defect: limbo's stricter expectations that Go and rustls-webpki share with ktls
+
+- **Evidence:** 34 testcases limbo expects refused, and ktls accepts. On x509-limbo.com, Go and rustls-webpki accept
+  every one too; OpenSSL refuses some only under `X509_V_FLAG_X509_STRICT`, which a TLS client does not set. Among
+  them:
+  - AKI and SKI presence;
+  - the CA/Browser Forum rules on what a CN may hold;
+  - leaf EKU pedantry;
+  - serial-number form;
+  - criticality rules;
+  - a CRL without CRLNumber, and one with a serial listed twice.
+
+  The full list is in `tools/limbo/expected.txt`.
+- **State:** not a defect. Kept in the baseline, so a change in Mbed TLS's behaviour shows.
+
+#### S-10 · Low · B · Valid chains that Mbed TLS's path building does not find
+
+- **Evidence:** x509-limbo, 2026-10-26: eight BetterTLS path-building testcases (`tc2`, `tc23`, `tc30`, `tc32`, `tc35`,
+  `tc58`, `tc59`, `tc60`) are refused with "not correctly signed by the trusted CA", or a refused hash.
+  - Mbed TLS chooses a parent per step and does not go back to try another.
+  - Go and rustls-webpki find a valid path in each. OpenSSL 3.6 and GnuTLS refuse the same eight.
+  - Two pathLen testcases, `pathlen::intermediate-pathlen-may-increase` and `self-issued-certs-pathlen`, are refused
+    too; the cause is to be read.
+- **Reach:** an interop failure against a server whose chain needs another path, as after a root rotation. Because
+  OpenSSL refuses the same chains, servers in practice send chains that avoid it.
+- **Fix:** upstream's. Report it, with the testcases.
+- **State:** open.
+
+#### S-11 · Low · B · One certificate Mbed TLS cannot parse fails the whole Certificate message
+
+- **Evidence:** `rfc5280::unknown-critical-extension-unrelated-intermediate` is refused. The handshake parses every
+  certificate the server sends (`ssl_tls13_generic.c:541-570`), and one that fails to parse ends the handshake, though
+  the path does not need it.
+  - Every other harness accepts it.
+  - It is also how T3 refuses the six path-building testcases.
+- **Reach:** a server that sends an extra certificate with an extension Mbed TLS does not know.
+- **Fix:** upstream's: skip a certificate that is not needed, as for an unknown algorithm. Report it with T3's patch.
+- **State:** open.
 
 ### Upstream issues to assess
 

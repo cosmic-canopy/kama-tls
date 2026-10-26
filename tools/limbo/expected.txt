@@ -1,0 +1,104 @@
+# What the x509-limbo harness is expected to answer where ktls and x509-limbo disagree, checked by compare.py.
+# `kind key reason`, one entry per line:
+#   accepts ID REASON     limbo expects FAILURE, ktls answers SUCCESS. An exact id, and a finding in SECURITY_AUDIT.md.
+#   refuses PATTERN WHY   limbo expects SUCCESS, ktls answers FAILURE. An fnmatch pattern.
+#   hang ID REASON        an exact id, and a finding.
+#   skip KEY COUNT        the number of testcases skipped for KEY.
+# Every entry must match a testcase. The pin is in tools/limbo.sh; a new pin is a new read of every line here.
+
+# --- What ktls cannot be asked (tools/limbo/limbo.c, limbo_skip) ---------------------------------------------------
+skip client 10                       # the CLIENT testcases, all RFC 822 names
+skip max-chain-depth 6
+skip signature-algorithms 0
+skip key-usage 0
+skip extended-key-usage 0
+skip peer-name 0
+
+# --- Accepts: ktls accepts a chain limbo refuses --------------------------------------------------------------------
+# T11: with no SAN, the host name is matched against the CN.
+accepts webpki::san::no-san                                  T11
+accepts bettertls::nameconstraints::tc736                    T11
+
+# S-7: an intermediate's EKU is not checked. Each chain's only path runs through a CA whose EKU is E-mail Protection.
+accepts bettertls::pathbuilding::tc5                         S-7
+accepts bettertls::pathbuilding::tc12                        S-7
+accepts bettertls::pathbuilding::tc38                        S-7
+accepts bettertls::pathbuilding::tc71                        S-7
+accepts bettertls::pathbuilding::tc77                        S-7
+
+# S-8: profile rules Go or rustls-webpki enforce and Mbed TLS does not.
+accepts rfc5280::aki::critical-aki                           S-8
+accepts rfc5280::ski::critical-ski                           S-8
+accepts webpki::san::public-suffix-wildcard-san              S-8
+accepts webpki::malformed-aia                                S-8
+accepts webpki::v1-cert                                      S-8
+accepts webpki::ee-basicconstraints-ca                       S-8
+
+# S-9: limbo's stricter expectations that Go and rustls-webpki do not enforce either (x509-limbo.com, 2026-10-26).
+accepts crl::structure::crl-duplicate-revoked-serial         S-9
+accepts crl::crlnumber-missing                               S-9
+accepts rfc5280::aki::leaf-missing-aki                       S-9
+accepts rfc5280::aki::intermediate-missing-aki               S-9
+accepts rfc5280::aki::cross-signed-root-missing-aki          S-9
+accepts rfc5280::nc::permitted-dns-match-noncritical         S-9: a non-critical constraint that PERMITS the name, not T3
+accepts rfc5280::nc::not-allowed-in-ee-noncritical           S-9
+accepts rfc5280::pc::ica-noncritical-pc                      S-9
+accepts rfc5280::san::noncritical-with-empty-subject         S-9
+accepts rfc5280::san::underscore-dns                         S-9
+accepts rfc5280::serial::too-long                            S-9
+accepts rfc5280::serial::zero                                S-9
+accepts rfc5280::ski::root-missing-ski                       S-9
+accepts rfc5280::ski::intermediate-missing-ski               S-9
+accepts rfc5280::root-non-critical-basic-constraints         S-9
+accepts rfc5280::leaf-ku-keycertsign                         S-9
+accepts webpki::aki::root-with-aki-all-fields                S-9
+accepts webpki::aki::root-with-aki-ski-mismatch              S-9
+accepts webpki::cn::ipv4-hex-mismatch                        S-9
+accepts webpki::cn::ipv4-leading-zeros-mismatch              S-9
+accepts webpki::cn::ipv6-uppercase-mismatch                  S-9
+accepts webpki::cn::ipv6-uncompressed-mismatch               S-9
+accepts webpki::cn::ipv6-non-rfc5952-mismatch                S-9
+accepts webpki::cn::punycode-not-in-san                      S-9
+accepts webpki::cn::utf8-vs-punycode-mismatch                S-9
+accepts webpki::cn::not-in-san                               S-9
+accepts webpki::cn::case-mismatch                            S-9
+accepts webpki::eku::ee-anyeku                               S-9
+accepts webpki::eku::ee-critical-eku                         S-9
+accepts webpki::eku::ee-without-eku                          S-9
+accepts webpki::eku::root-has-eku                            S-9
+accepts webpki::san::public-suffix-multi-label-wildcard-san  S-9
+accepts webpki::san::public-suffix-private-namespace-wildcard-san S-9
+accepts webpki::san::san-critical-with-nonempty-subject      S-9
+
+# --- Refuses: ktls refuses a chain limbo accepts ---------------------------------------------------------------------
+# T3: a certificate with a critical nameConstraints fails to parse, as the handshake parses every certificate the
+# server sends: a constrained anchor is skipped, a constrained intermediate fails the whole Certificate message.
+refuses bettertls::nameconstraints::*                        T3
+refuses rfc5280::nc::*                                       T3
+refuses webpki::nc::*                                        T3
+refuses bettertls::pathbuilding::tc17                        T3: a constrained cross-certificate in the pool
+refuses bettertls::pathbuilding::tc25                        T3: a constrained cross-certificate in the pool
+refuses bettertls::pathbuilding::tc31                        T3: a constrained cross-certificate in the pool
+refuses bettertls::pathbuilding::tc50                        T3: a constrained cross-certificate in the pool
+refuses bettertls::pathbuilding::tc56                        T3: a constrained cross-certificate in the pool
+refuses bettertls::pathbuilding::tc64                        T3: a constrained cross-certificate in the pool
+
+# S-10: valid chains Mbed TLS's path building does not find, where Go and rustls-webpki do.
+refuses bettertls::pathbuilding::tc2                         S-10
+refuses bettertls::pathbuilding::tc23                        S-10
+refuses bettertls::pathbuilding::tc30                        S-10
+refuses bettertls::pathbuilding::tc32                        S-10
+refuses bettertls::pathbuilding::tc35                        S-10
+refuses bettertls::pathbuilding::tc58                        S-10
+refuses bettertls::pathbuilding::tc59                        S-10
+refuses bettertls::pathbuilding::tc60                        S-10
+refuses pathlen::intermediate-pathlen-may-increase           S-10
+refuses pathlen::self-issued-certs-pathlen                   S-10
+
+# S-11: one certificate Mbed TLS cannot parse, anywhere in the Certificate message, fails the handshake.
+refuses rfc5280::unknown-critical-extension-unrelated-intermediate S-11
+
+# Not defects.
+refuses rfc5280::ca-as-leaf                                  TLS needs digitalSignature when the leaf lists key usages (RFC 8446 4.4.2.2), and this one lists keyCertSign alone
+refuses pathlen::validation-ignores-pathlen-in-leaf          the same: the leaf's key usage is keyCertSign alone
+refuses rfc9881::*                                           ML-DSA is not in this build (the pqcp driver is not vendored)
