@@ -2,7 +2,7 @@
 // failures in words rather than "UNKNOWN ERROR CODE", and the frame-ready `reason()`. And the RFC 5929 end-point
 // hash for each signature hash, against openssl's own (tools/gen-certs.sh writes it beside each certificate).
 import { core::println, std::io::IoError, std::collections::DynamicArray, std::collections::FixedArray, std::fs::readText,
-         tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress,
+         tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress, tls::errorText,
          tls_tests::check, tls_tests::fail, tls_tests::PipeEnd, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig,
          tls_tests::connect, tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session,
          tls_tests::Outcome };
@@ -198,11 +198,26 @@ fn int32 endPointTests() {
     return f;
 }
 
+// A code no library returns still has words, and the lowest int32 is never negated in C, where it overflows
+// (SECURITY_AUDIT.md S-14, found by tools/fuzz.sh's fuzz_cert).
+fn int32 codeWordTests() {
+    int32 f = 0;
+    DynamicArray<int32> codes = DynamicArray.empty();
+    codes.add(item: -2147483647 - 1);
+    codes.add(item: -65536);
+    foreach (int32 code in codes) {
+        string said = errorText(code: code);
+        f = f + check(ok: said.equals(other: "an unknown error code"), what: "words: code ${code}: \"".concat(other: said).concat(other: "\""));
+    }
+    return f;
+}
+
 fn int32 wordsTests() {
     int32 f = 0;
     f = f + separatorTests();
     f = f + alertTests();
     f = f + keyWordTests();
+    f = f + codeWordTests();
     f = f + endPointTests();
     return f;
 }

@@ -217,7 +217,9 @@ int fuzz_server_keylog(int v) { return v == 4; }
    C2  Chain, no name (no SNI).          C7  Full, a client certificate from an encrypted PKCS#8 key.
    C3  Chain, "wrong.example".          C8  verify none.
    C4  Full, the CA's CRL and another CA's, Complete revocation.
-   C9  Full, a client certificate, TLS 1.2 only: the client's Certificate is in the clear. */
+   C9  Full, a client certificate, TLS 1.2 only: the client's Certificate is in the clear.
+   C10 Full, "127.0.0.1", TLS 1.2 only, and C11 the same for "::1": the IP path on a certificate in the clear.
+   C5 also logs keys, for TLS 1.2's key-log line. */
 ktls_config *fuzz_client_config(int v)
 {
     static ktls_config *built[FUZZ_CLIENT_VARIANTS];
@@ -235,7 +237,7 @@ ktls_config *fuzz_client_config(int v)
             fuzz_must(ktls_config_crl_file(c, fuzz_cert("other-ca.crl")), "crl_file");
             fuzz_must(ktls_config_crl_complete(c, 1), "crl_complete");
             break;
-        case 5: fuzz_must(ktls_config_versions(c, 0x0303, 0x0303), "versions"); break;
+        case 5: case 10: case 11: fuzz_must(ktls_config_versions(c, 0x0303, 0x0303), "versions"); break;
         case 6: fuzz_alpn(c); fuzz_tickets(c, 106); break;
         case 7: case 9: {
             char crt[4096];
@@ -254,14 +256,15 @@ ktls_config *fuzz_client_config(int v)
 const char *fuzz_client_name(int v)
 {
     switch (v) {
-        case 1: return "127.0.0.1";
+        case 1: case 10: return "127.0.0.1";
+        case 11: return "::1";
         case 2: return NULL;
         case 3: return "wrong.example";
         default: return "localhost";
     }
 }
 
-int fuzz_client_keylog(int v) { return v == 6; }
+int fuzz_client_keylog(int v) { return v == 5 || v == 6; }
 
 /* ---- The pump ------------------------------------------------------------------------------------------------- */
 

@@ -118,7 +118,12 @@ fi
 
 objs=
 if [ "$with_ktls" -eq 1 ]; then
-    "$dir/cc.sh" -c csrc/ktls.c -o "$dir/ktls.o"
+    # Rebuilt when ktls.c, ktls.h or the vendored build is newer. So every program of a flavor links the one object,
+    # and a coverage build's counts for it add up across them.
+    if [ ! "$dir/ktls.o" -nt "$ROOT/csrc/ktls.c" ] || [ ! "$dir/ktls.o" -nt "$ROOT/csrc/ktls.h" ] ||
+       [ ! "$dir/ktls.o" -nt "$dir/stamp" ]; then
+        "$dir/cc.sh" -c csrc/ktls.c -o "$dir/ktls.o"
+    fi
     objs="$dir/ktls.o"
 fi
 case "$out" in /*) ;; *) out="$PWD/$out" ;; esac

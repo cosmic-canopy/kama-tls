@@ -64,8 +64,15 @@ production-grade package still needs, and the plan for a full security audit:
        certificate that ktls accepts. The fix is a check in ktls's verify callback, and belongs in 0.2.0 beside T3;
        that is for the maintainer to confirm.
      - it also found S-5, S-6, S-8, S-10 and S-11 (Low or Info), and S-9, which is not a defect.
-   - Next: the fuzz harnesses, then the hardening that the decisions call for. T1, T11 and T3's fail-closed step change
-     what verifies, so they ship as 0.2.0.
+   - **Fuzz harnesses, 2026-10-26** (`tools/fuzz.sh`, libFuzzer in `kama-dev`):
+     - four targets on the buffer API, with ASan, UBSan and LSan, and PSA's key-slot count checked after each input;
+     - a deterministic RNG and clock, so all 68 recorded stream seeds replay to the end of their handshakes;
+     - the corpus reaches 117 of `csrc/ktls.c`'s 119 functions;
+     - runs of 30 minutes to an hour per target, millions of inputs, and no crash, leak or hang beyond two findings:
+       - S-14, undefined behaviour in `errorText` for `INT32_MIN`, fixed under `[Unreleased]` with a test;
+       - S-12, Mbed TLS's `memcmp(NULL, NULL, 0)` on an empty name, which is upstream's.
+   - Next: the TCP server for tlsfuzzer, then the hardening that the decisions call for. T1, T11, T3's fail-closed step
+     and S-7 change what verifies, so they ship as 0.2.0 (S-7 there is for the maintainer to confirm).
 3. Phase 8, WebAssembly, after the audit's first tools. Its [first steps](#webassembly-phase-8-on-the-mac) are
    unchanged.
 

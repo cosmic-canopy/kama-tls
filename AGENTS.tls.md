@@ -150,9 +150,12 @@ maintainer's word.
   - The corpus is generated from `out/test-certs` and never tracked. A crash's input goes to `out/fuzz/artifacts/`,
     and is committed to `tools/fuzz/regress/` only when it embeds none of the generated PKI.
   - Every target checks PSA's key-slot count after each input, which catches a key leak LeakSanitizer cannot see.
+  - `coverage` builds the targets with gcc and `--coverage`, replays the corpus and every run's finds through
+    `tools/fuzz/replay.c`, and names the functions of `csrc/ktls.c` that no input reaches. A new callback or entry point
+    should not be among them.
   - Only UBSan's `nonnull-attribute` check is recoverable. `tools/fuzz/ubsan.supp` names each function it is excused
     in, with its finding (S-12, upstream's), and `halt_on_error` stops a run at any other report. Do not widen it to a
-    file or a whole check.
+    file or a whole check. `tools/fuzz/lsan.supp` excuses only libFuzzer's own fork driver.
 - **An engine failure in a read, write or flush is an `Other` IoError, and the stream keeps its code.** std's
   `IoError` is a kind plus an OS code, and only std can attach a code, so the engine's cannot ride in it.
   `TlsStream.tlsError()` rebuilds the `TlsError` from the kept code: `Certificate` or `Handshake` before the

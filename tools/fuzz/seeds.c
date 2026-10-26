@@ -175,6 +175,8 @@ int main(int argc, char **argv)
     fuzz_pair("s0-c4-crl", 0, 4, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
     fuzz_pair("s0-c5-tls12", 0, 5, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
     fuzz_pair("s0-c8-noverify", 0, 8, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
+    fuzz_pair("s0-c10-ip-tls12", 0, 10, NULL, FUZZ_KEEP_CLIENT, NULL, NULL);
+    fuzz_pair("s0-c11-ipv6-tls12", 0, 11, NULL, FUZZ_KEEP_CLIENT, NULL, NULL);
 
     /* Tickets: a full handshake, then a resumption with the ticket it left. */
     ktls_ticket *ticket = NULL;
@@ -201,7 +203,8 @@ int main(int argc, char **argv)
     fuzz_check_slots(baseline_slots, "seeds");
 
     static const char *const certs[] = { "ca.crt", "ca.der", "client.der", "server.crt", "server-ec.crt", "sni-cn.crt",
-                                         "sni-wild.crt", "cn-ip.crt", "expired.crt", "eku-ca.der", "server-sha1.crt" };
+                                         "sni-wild.crt", "cn-ip.crt", "expired.crt", "eku-ca.der", "server-sha1.crt",
+                                         "server-sha224.crt", "server-sha384.crt" };
     for (size_t i = 0; i < sizeof certs / sizeof certs[0]; i++) fuzz_file_seed("fuzz_cert", certs[i], 0xFF, certs[i]);
     fuzz_file_seed("fuzz_load", "trust-pem", 0, "ca.crt");
     fuzz_file_seed("fuzz_load", "trust-der", 0, "ca.der");

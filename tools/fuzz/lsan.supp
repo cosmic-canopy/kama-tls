@@ -1,0 +1,6 @@
+# LeakSanitizer suppressions for tools/fuzz.sh. Each names one function, with why.
+#
+# libFuzzer's fork-mode driver (clang 18) leaves one allocation in its own parent process, which
+# LeakSanitizer reports at that process's exit, after the run has ended, as an empty "crash" input (16 and 32 bytes,
+# at the end of a fuzz_cert and a fuzz_client run, 2026-10-26). Not this package's.
+leak:fuzzer::FuzzWithFork

@@ -9,11 +9,14 @@
 #   smoke                    each target over its corpus once: a quick check after a change to csrc/
 #   run TARGET [SECONDS]     fuzz one target (default 600 s), on FUZZ_JOBS processes (default: every CPU)
 #   repro TARGET FILE...     run a target on saved inputs, such as a crash from out/fuzz/artifacts/
+#   coverage                 which functions of csrc/ktls.c the corpus and every run's finds reach (gcc and gcov)
 #
 # Targets: fuzz_server, fuzz_client, fuzz_cert, fuzz_load. The build's random generator and clock are the harness's
 # (tools/fuzz/ktls_fuzz_crypto_config.h), so a run is reproducible; that configuration never ships. The corpus is
 # generated from out/test-certs (tools/gen-certs.sh), so it is never tracked: it is stamped with ca.crt's hash, and
 # a run against a stale one is refused. New inputs a run finds go to out/fuzz/work/, crashes to out/fuzz/artifacts/.
+# An input that found a defect is committed to tools/fuzz/regress/<target>/, which smoke runs, unless it holds any of
+# the generated PKI.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TARGETS="fuzz_server fuzz_client fuzz_cert fuzz_load"
@@ -36,7 +39,9 @@ if ! command -v llvm-symbolizer >/dev/null 2>&1 && command -v addr2line >/dev/nu
     ASAN_OPTIONS="$ASAN_OPTIONS:external_symbolizer_path=$(command -v addr2line)"
     UBSAN_OPTIONS="$UBSAN_OPTIONS:external_symbolizer_path=$(command -v addr2line)"
 fi
-export ASAN_OPTIONS UBSAN_OPTIONS
+# libFuzzer's fork driver leaks in its own process (tools/fuzz/lsan.supp says which); the targets' leaks still count.
+LSAN_OPTIONS=${LSAN_OPTIONS:-suppressions=$ROOT/tools/fuzz/lsan.supp}
+export ASAN_OPTIONS UBSAN_OPTIONS LSAN_OPTIONS
 
 stamp() { python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$KTLS_FUZZ_CERTS/ca.crt"; }
 
@@ -97,11 +102,18 @@ seeds() {
     echo "fuzz.sh: corpus recorded; every stream seed replays"
 }
 
+# Each target over its corpus and over tools/fuzz/regress/<target>/, the committed inputs that once found a defect.
 smoke() {
     need_corpus
     for t in $TARGETS; do
         "$BIN/$t" -runs=0 "$OUT/corpus/$t" 2>&1 | grep -E "INITED|DONE|ERROR|SUMMARY" || true
-        "$BIN/$t" "$OUT/corpus/$t"/* > /dev/null 2>&1 || { echo "fuzz.sh: $t failed on its corpus" >&2; exit 1; }
+        set -- "$OUT/corpus/$t"/*
+        [ -d "$ROOT/tools/fuzz/regress/$t" ] && set -- "$@" "$ROOT/tools/fuzz/regress/$t"/*
+        if ! "$BIN/$t" "$@" > "$OUT/smoke-$t.log" 2>&1; then
+            cat "$OUT/smoke-$t.log" >&2
+            echo "fuzz.sh: $t failed on its corpus or its regression inputs" >&2
+            exit 1
+        fi
     done
     echo "fuzz.sh: smoke OK"
 }
@@ -119,6 +131,33 @@ run() {
         -artifact_prefix="$OUT/artifacts/$t/" "$OUT/work/$t" "$OUT/corpus/$t"
 }
 
+# A gcc build with --coverage of every target, each run through tools/fuzz/replay.c over its corpus and what runs
+# found, and gcov's account of csrc/ktls.c: the functions no input reached, and the lines reached overall.
+coverage() {
+    need_corpus
+    flavor_dir="$ROOT/out/c/$(uname -s)-$(uname -m)-cov"
+    for t in $TARGETS; do
+        CC=gcc "$ROOT/tools/build-c.sh" --flavor cov --config "$ROOT/tools/fuzz/ktls_fuzz_crypto_config.h" \
+            --cflags "-O0 -g --coverage" --ldflags "--coverage" --with-ktls -o "$BIN/cov-$t" \
+            "$ROOT/tools/fuzz/$t.c" "$ROOT/tools/fuzz/ktls_fuzz.c" "$ROOT/tools/fuzz/replay.c"
+    done
+    rm -f "$flavor_dir"/*.gcda
+    for t in $TARGETS; do
+        mkdir -p "$OUT/work/$t"
+        "$BIN/cov-$t" "$OUT/corpus/$t" "$OUT/work/$t"
+    done
+    (cd "$ROOT" && gcov -n -f -o "$flavor_dir" csrc/ktls.c) > "$OUT/coverage.txt"
+    python3 -I - "$OUT/coverage.txt" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+funcs = re.findall(r"Function '([^']+)'\nLines executed:([0-9.]+)% of (\d+)", text)
+files = re.findall(r"File 'csrc/ktls.c'\nLines executed:([0-9.]+)% of (\d+)", text)
+never = [f for f, pct, n in funcs if float(pct) == 0.0]
+print("fuzz.sh: csrc/ktls.c: %s%% of %s lines; %d of %d functions reached" % (files[0][0], files[0][1], len(funcs) - len(never), len(funcs)))
+print("fuzz.sh: never reached: " + (", ".join(sorted(never)) or "none"))
+PY
+}
+
 repro() {
     t=$1
     shift
@@ -132,6 +171,7 @@ case "${1:-}" in
     seeds) seeds ;;
     smoke) smoke ;;
     run) [ $# -ge 2 ] || { echo "usage: fuzz.sh run TARGET [SECONDS]" >&2; exit 2; }; run "$2" "${3:-600}" ;;
+    coverage) coverage ;;
     repro) [ $# -ge 3 ] || { echo "usage: fuzz.sh repro TARGET FILE..." >&2; exit 2; }; shift; repro "$@" ;;
-    *) sed -n '2,18p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,19p' "$0" >&2; exit 2 ;;
 esac

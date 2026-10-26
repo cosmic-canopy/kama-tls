@@ -1370,6 +1370,10 @@ size_t ktls_error_text(int32_t code, uint8_t *buf, size_t cap)
     static const char truncated[] = "the connection ended without a TLS close_notify (truncated)";
     static const char mismatch[] = "the private key does not match the certificate";
     static const char store[] = "the Windows certificate store could not be read, or holds no root trusted for server authentication";
+    static const char unknown[] = "an unknown error code";
+    /* Every code ktls, Mbed TLS and PSA return fits in 16 bits. A wider one has no words, and both ktls_known_text and
+       mbedtls_strerror negate the code, which INT32_MIN does not survive (SECURITY_AUDIT.md S-14). */
+    if (code < -0xFFFF) return ktls_copy_out(unknown, sizeof unknown - 1, buf, cap);
     switch (code) {
         case KTLS_ERR_NOMEM:   return ktls_copy_out(nomem, sizeof nomem - 1, buf, cap);
         case KTLS_ERR_FROZEN:  return ktls_copy_out(frozen, sizeof frozen - 1, buf, cap);

@@ -23,7 +23,7 @@ unsigned char *fuzz_read(const char *path, size_t *len);   /* a whole file, NUL-
 
 /* The configurations, each built once and then shared by every input (a frozen configuration takes new sessions). */
 #define FUZZ_SERVER_VARIANTS 5
-#define FUZZ_CLIENT_VARIANTS 10
+#define FUZZ_CLIENT_VARIANTS 12
 ktls_config *fuzz_server_config(int variant);
 ktls_config *fuzz_client_config(int variant);
 const char *fuzz_client_name(int variant);   /* the server name a client variant connects to; NULL for none */

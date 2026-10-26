@@ -6,6 +6,12 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **`errorText(code:)` no longer negates the lowest `int32` in C.** For `-2147483648` the C side computed `-code`, which
+  overflows (undefined behaviour), and handed the code on to Mbed TLS's `mbedtls_strerror`, which negates it again. Any
+  code below -65535, which neither this package nor Mbed TLS ever returns, now reads "an unknown error code". Found by
+  the audit's new fuzz harnesses (`docs/SECURITY_AUDIT.md` S-14).
+
 ## [0.1.8] — 2026-10-24
 
 Needs **kama ≥ 0.9.690**, and so do its tests.

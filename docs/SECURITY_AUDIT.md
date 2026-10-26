@@ -21,7 +21,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 |---|---|---|
 | `tools/sanitize.sh thread` | built (it was `tools/tsan.sh`) | 2026-10-25, macOS arm64, kama 0.9.738: clean, three runs, with `shared_tickets_test`. With `ssl_ticket.c`'s lock compiled out it still reported nothing: see S-3. |
 | `tools/sanitize.sh address` | built 2026-10-25 | 2026-10-25, kama 0.9.741: clean on macOS arm64 (Apple clang 21: ASan and UBSan) and on Linux aarch64 in `kama-dev` (clang 18: ASan, UBSan and LSan). Two planted bugs were caught: a one-byte over-read in `ktls_copy_out`, reached from `ktls_exporter`, and a leaked `ktls_ticket`. `-fsanitize=function` is left out because of S-4. |
-| `tools/fuzz.sh` (libFuzzer on `ktls.h`'s buffer API) | built 2026-10-26 | Four targets (`fuzz_server`, `fuzz_client`, `fuzz_cert`, `fuzz_load`), with ASan, UBSan and LSan, and PSA's key-slot count checked after each input. Every stream seed replays to the end of its handshake under the harness's deterministic RNG and clock. Shown to catch a one-byte overrun in `ktls_copy_out` (on the first corpus input) and a leaked buffer on a CRL error path (LSan, within two minutes). 2026-10-26, kama-dev (clang 18, Linux aarch64): the first runs stopped at once on S-12; the runs after it are below. |
+| `tools/fuzz.sh` (libFuzzer on `ktls.h`'s buffer API) | built 2026-10-26 | Four targets (`fuzz_server`, `fuzz_client`, `fuzz_cert`, `fuzz_load`), with ASan, UBSan and LSan, and PSA's key-slot count checked after each input. Every stream seed replays to the end of its handshake under the harness's deterministic RNG and clock. Shown to catch a one-byte overrun in `ktls_copy_out` (on the first corpus input) and a leaked buffer on a CRL error path (LSan, within two minutes). 2026-10-26, kama-dev (clang 18, Linux aarch64), fork mode. The first runs stopped at once on S-12. The runs after it:<br>- `fuzz_server`, 1 h on 3 processes: 1.21 M inputs;<br>- `fuzz_client`, 1 h on 3 (2.32 M), then 20 min on 4 with the IP-over-TLS-1.2 variants (1.51 M);<br>- `fuzz_load`, 30 min on 3: 74.7 M;<br>- `fuzz_cert`, which stopped after 8 s on S-14 and then ran 30 min on 6 (91.8 M) and 10 min on 2 (9.7 M).<br>No other crash, leak, key-slot leak, timeout or OOM. libFuzzer's fork driver leaked in its own process at exit twice; that is suppressed in `tools/fuzz/lsan.supp`, and a planted leak is still caught in fork mode.<br>`fuzz.sh coverage` over the corpus and the runs' finds: 97.8% of `csrc/ktls.c`'s 803 lines, and 117 of 119 functions. The lines not reached:<br>- `ktls_version` and `ktls_strlen`;<br>- two allocation and I/O failures;<br>- the early-data key-log labels (0-RTT is off);<br>- the SHA-512 end-point branch;<br>- a write retried after a ticket;<br>- `ktls_buffer_append`'s reclaim, which needs over 16 KiB buffered. That one is S-2's, whose fix brings a C unit test. |
 | `tools/limbo.sh` (x509-limbo) | built 2026-10-26 | x509-limbo at `1080e565`, 9,802 testcases. 2026-10-26: no internal error and no sanitizer report, under ASan and UBSan on macOS arm64 (Apple clang 21) and under ASan, UBSan and LSan on Linux aarch64 in `kama-dev` (clang 18). The answers: 8,923 agree, 47 accept what limbo refuses, 816 refuse what it accepts, 16 skipped, none hang. Every disagreement is in `tools/limbo/expected.txt` with its finding. Shown to catch a harness that ignores the validation time, a baseline missing a line, and a stale line. The first harness for Mbed TLS (x509-limbo issue #168). |
 | TCP server for tlsfuzzer, testssl.sh, TLS-Anvil | not started | |
 | BoGo shim | not started | |
@@ -31,7 +31,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 
 | Area | State | Notes |
 |---|---|---|
-| A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. Read so far: `ktls_buffer_append` (S-2). |
+| A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. The fuzz runs reach 117 of `ktls.c`'s 119 functions, and found S-14 (fixed) and S-12 (upstream's). Read so far: `ktls_buffer_append` (S-2). |
 | B. Certificate verification | in progress | `tools/limbo.sh` built and run: T3 and T11 confirmed, S-5, S-7 to S-11. Next: ktls's own rules beside it (TRIAGE §5.2 B). |
 | C. The protocol | not started | T1, T2. Upstream #10890 and #10708 are to check. |
 | D. Resumption | in progress | `shared_tickets_test`. Upstream #10916 is to check against `TlsSession`. |
@@ -265,6 +265,18 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - a fatal error takes the `Handshake` path.
 - **Fix:** render each flag on its own, and ask for the size before copying, as every other answer does. With area K.
 - **State:** open.
+
+#### S-14 · Low · A · `errorText(code:)` negates `INT32_MIN` in C
+
+- **Evidence:** `tools/fuzz.sh run fuzz_cert`, 2026-10-26, stopped after 8 seconds on UBSan's signed-overflow check at
+  `csrc/ktls.c:1326`. `ktls_known_text` computes `-((-code) & 0xFF80)` for every code at or below -0x1000, and
+  `-INT32_MIN` overflows. Past that, `mbedtls_strerror` negates its argument the same way.
+- **Reach:** `errorText(code:)` is exported (`src/tls.kama`), so a caller passing `INT32_MIN` reaches undefined
+  behaviour. Every code ktls and Mbed TLS return fits in 16 bits, so no peer reaches it.
+- **Fix:** `ktls_error_text` answers "an unknown error code" for any code below -0xFFFF, before either negation.
+- **Regression test:** `words_test`'s `codeWordTests`, for `INT32_MIN` and -65536. It also fails without a sanitizer,
+  on the words. `fuzz_cert` runs past it.
+- **State:** fixed, unreleased.
 
 ### Upstream issues to assess
 
