@@ -135,6 +135,24 @@ maintainer's word.
     A change that moves an answer moves a line, in the same commit.
   - It runs on macOS, and in `kama-dev` with `podman run --rm -v "$PWD":/w -w /w localhost/kama-dev tools/limbo.sh`.
     It needs clang, python3 and curl.
+- **`tools/fuzz.sh` runs libFuzzer on the buffer API**, with ASan, UBSan and LSan. It is Linux only, so on the Mac it
+  runs as `podman run --rm -v "$PWD":/w -w /w localhost/kama-dev tools/fuzz.sh build|seeds|smoke|run T [s]|repro T F`.
+  Run `smoke` after a change to `csrc/`, and a long `run` after a change to what a peer's bytes reach.
+  - The targets:
+    - `fuzz_server` and `fuzz_client` feed one end a peer's bytes, under the configurations in `tools/fuzz/ktls_fuzz.c`;
+    - `fuzz_cert` drives `Certificate.parse`;
+    - `fuzz_load` drives the trust, CRL and identity loaders, on bytes and through files.
+  - The fuzz build's random generator and clock are the harness's (`MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG`, a stream per
+    party, and a clock fixed at the test CA's notBefore plus a day). That makes a run reproducible, and lets a
+    recorded flight replay past the ServerHello.
+  - `seeds` records the corpus from a ktls client against a ktls server, and fails unless every stream seed replays
+    to the end of its handshake. A new configuration variant needs a pairing there.
+  - The corpus is generated from `out/test-certs` and never tracked. A crash's input goes to `out/fuzz/artifacts/`,
+    and is committed to `tools/fuzz/regress/` only when it embeds none of the generated PKI.
+  - Every target checks PSA's key-slot count after each input, which catches a key leak LeakSanitizer cannot see.
+  - Only UBSan's `nonnull-attribute` check is recoverable. `tools/fuzz/ubsan.supp` names each function it is excused
+    in, with its finding (S-12, upstream's), and `halt_on_error` stops a run at any other report. Do not widen it to a
+    file or a whole check.
 - **An engine failure in a read, write or flush is an `Other` IoError, and the stream keeps its code.** std's
   `IoError` is a kind plus an OS code, and only std can attach a code, so the engine's cannot ride in it.
   `TlsStream.tlsError()` rebuilds the `TlsError` from the kept code: `Certificate` or `Handshake` before the

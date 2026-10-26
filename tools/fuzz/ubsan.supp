@@ -1,0 +1,7 @@
+# UndefinedBehaviorSanitizer suppressions for the fuzz build (tools/fuzz.sh). Only `nonnull-attribute` is recoverable
+# there, and halt_on_error stops a run at any report not listed here, so each line excuses one check in one function.
+#
+# SECURITY_AUDIT.md S-12: Mbed TLS compares an empty distinguished name with memcmp(NULL, NULL, 0) (x509_crt.c:343
+# and :311). A zero-length memcmp reads nothing, but a NULL argument is undefined behaviour before C2y. Upstream's.
+nonnull-attribute:x509_name_cmp
+nonnull-attribute:x509_string_cmp

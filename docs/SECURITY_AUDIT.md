@@ -21,7 +21,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 |---|---|---|
 | `tools/sanitize.sh thread` | built (it was `tools/tsan.sh`) | 2026-10-25, macOS arm64, kama 0.9.738: clean, three runs, with `shared_tickets_test`. With `ssl_ticket.c`'s lock compiled out it still reported nothing: see S-3. |
 | `tools/sanitize.sh address` | built 2026-10-25 | 2026-10-25, kama 0.9.741: clean on macOS arm64 (Apple clang 21: ASan and UBSan) and on Linux aarch64 in `kama-dev` (clang 18: ASan, UBSan and LSan). Two planted bugs were caught: a one-byte over-read in `ktls_copy_out`, reached from `ktls_exporter`, and a leaked `ktls_ticket`. `-fsanitize=function` is left out because of S-4. |
-| Fuzz harnesses (libFuzzer on `ktls.h`'s buffer API) | not started | |
+| `tools/fuzz.sh` (libFuzzer on `ktls.h`'s buffer API) | built 2026-10-26 | Four targets (`fuzz_server`, `fuzz_client`, `fuzz_cert`, `fuzz_load`), with ASan, UBSan and LSan, and PSA's key-slot count checked after each input. Every stream seed replays to the end of its handshake under the harness's deterministic RNG and clock. Shown to catch a one-byte overrun in `ktls_copy_out` (on the first corpus input) and a leaked buffer on a CRL error path (LSan, within two minutes). 2026-10-26, kama-dev (clang 18, Linux aarch64): the first runs stopped at once on S-12; the runs after it are below. |
 | `tools/limbo.sh` (x509-limbo) | built 2026-10-26 | x509-limbo at `1080e565`, 9,802 testcases. 2026-10-26: no internal error and no sanitizer report, under ASan and UBSan on macOS arm64 (Apple clang 21) and under ASan, UBSan and LSan on Linux aarch64 in `kama-dev` (clang 18). The answers: 8,923 agree, 47 accept what limbo refuses, 816 refuse what it accepts, 16 skipped, none hang. Every disagreement is in `tools/limbo/expected.txt` with its finding. Shown to catch a harness that ignores the validation time, a baseline missing a line, and a stale line. The first harness for Mbed TLS (x509-limbo issue #168). |
 | TCP server for tlsfuzzer, testssl.sh, TLS-Anvil | not started | |
 | BoGo shim | not started | |
@@ -229,6 +229,41 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - It is also how T3 refuses the six path-building testcases.
 - **Reach:** a server that sends an extra certificate with an extension Mbed TLS does not know.
 - **Fix:** upstream's: skip a certificate that is not needed, as for an unknown algorithm. Report it with T3's patch.
+- **State:** open.
+
+#### S-12 · Info · B · Mbed TLS compares an empty name with `memcmp(NULL, NULL, 0)`
+
+- **Evidence:** `tools/fuzz.sh`, 2026-10-26. `fuzz_client` (a TLS 1.2 client verifying a server's Certificate) and
+  `fuzz_server` (a server verifying a client's) each stopped within seconds on UBSan's `nonnull-attribute` check.
+  - The report is at `x509_crt.c:343`, in `x509_name_cmp`, called from `x509_crt_check_ee_locally_trusted`
+    (`x509_crt.c:2426`) on a certificate whose issuer and subject are empty names.
+  - An empty name's head holds a NULL pointer of length 0, and `x509_string_cmp` (`x509_crt.c:311`) does the same next.
+- **What it means:** a peer reaches it with any certificate, before a signature is checked. A zero-length `memcmp`
+  reads nothing, so no build misbehaves today.
+  - It is still undefined behaviour before C2y.
+  - A compiler may assume a pointer passed to `memcmp` is not NULL, which is harmless here only because nothing after
+    tests it.
+- **Fix:** upstream's: skip the comparison at length 0. Report it.
+- **Workaround in the fuzz build:** only `nonnull-attribute` is recoverable. `tools/fuzz/ubsan.supp` excuses it in
+  those two functions alone, and `halt_on_error` stops a run at any other report. A test program showed the same
+  check still stops in a function not listed.
+- **State:** open upstream.
+
+#### S-13 · Info · K · Verification text is lost at its edges
+
+- **Evidence:** a direct call, 2026-10-26.
+  - `ktls_verify_text` renders Mbed TLS's reasons into a 1024-byte buffer (`csrc/ktls.c:1289`). All 20 known flags fit,
+    in 1,012 bytes.
+  - With an unknown bit as well, `mbedtls_x509_crt_verify_info` overflows the buffer, `n` becomes 0, and the text is
+    empty.
+  - Flags of `0xFFFFFFFF`, which Mbed TLS reports for a fatal verify error such as a chain too deep
+    (`x509_crt.c:3110-3117`), give only the no-CRL line, which is wrong for them.
+  - The joined text can reach 1,200 bytes, and `TlsStream.explain` keeps at most 1,024 (`src/stream.kama:383-384`).
+- **Reach:** none through `TlsStream` today:
+  - it asks for the text only on `CERT_VERIFY_FAILED` with flags set;
+  - real verification sets only defined bits;
+  - a fatal error takes the `Handshake` path.
+- **Fix:** render each flag on its own, and ask for the size before copying, as every other answer does. With area K.
 - **State:** open.
 
 ### Upstream issues to assess
