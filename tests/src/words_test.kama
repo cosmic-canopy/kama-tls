@@ -39,7 +39,7 @@ fn int32 separatorTests() {
     TlsConfig server = must(made: serverConfig(certName: expCrt, keyName: expKey), what: "server");
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "words: session"); } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     match (give o) {
         case ClientFailed(error: e): {
             match (e) {
@@ -86,7 +86,7 @@ fn int32 alertTests() {
     TlsConfig c13 = must(made: clientConfig(mode: Verify::Full, caName: ca), what: "client");
     Result<Session, TlsError> m13 = connect(client: c13, server: s13, name: localhost);
     Session p13 = match (give m13) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "alert: session"); } };
-    Outcome o13 = drive(c: p13.c(), s: p13.s());
+    Outcome o13 = p13.handshake();
     bool serverRefused = match (o13) { case ServerFailed(error: e): true; case _: false; };
     f = f + check(ok: serverRefused, what: "alert: TLS 1.3, the server refuses a client with no certificate (".concat(other: describe(o: o13)).concat(other: ")"));
     FixedArray<uint8> buf = FixedArray.make(size: 64);
@@ -103,7 +103,7 @@ fn int32 alertTests() {
     Result<Unit, TlsError> id = c12.identityFiles(certificate: crt, key: key, password: nopw);
     Result<Session, TlsError> m12 = connect(client: c12, server: s12, name: localhost);
     Session p12 = match (give m12) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "alert: session"); } };
-    Outcome o12 = drive(c: p12.c(), s: p12.s());
+    Outcome o12 = p12.handshake();
     Result<Progress, TlsError> after = p12.c().handshake();
     match (give after) {
         case Err(error: e): {
@@ -122,7 +122,7 @@ fn int32 alertTests() {
     Result<Unit, TlsError> only12 = c2.versions(min: TlsVersion::Tls12, max: TlsVersion::Tls12);
     Result<Session, TlsError> mv = connect(client: c2, server: s3, name: localhost);
     Session pv = match (give mv) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "alert: session"); } };
-    Outcome ov = drive(c: pv.c(), s: pv.s());
+    Outcome ov = pv.handshake();
     Result<Progress, TlsError> again = pv.c().handshake();
     match (give again) {
         case Err(error: e): { f = f + check(ok: isAlert(e: e, description: 70ui8, established: false), what: "alert: no common version is protocol_version (70) (".concat(other: e.message()).concat(other: ")")); }
@@ -189,7 +189,7 @@ fn int32 endPointTests() {
         TlsConfig server = must(made: serverConfig(certName: crt, keyName: key), what: "server");
         Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
         Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "end-point: session"); } };
-        Outcome o = drive(c: pair.c(), s: pair.s());
+        Outcome o = pair.handshake();
         f = f + check(ok: completed(o: o), what: "end-point: a ".concat(other: md).concat(other: "-signed server (").concat(other: describe(o: o)).concat(other: ")"));
         DynamicArray<uint8> got = pair.c().tlsServerEndPoint();
         string gotHex = hex(bytes: got);

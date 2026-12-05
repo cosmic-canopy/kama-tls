@@ -87,7 +87,7 @@ fn bool handshakes(const ref TlsConfig client, const ref TlsConfig server) {
     string localhost = "localhost";
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return false; } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     return completed(o: o);
 }
 

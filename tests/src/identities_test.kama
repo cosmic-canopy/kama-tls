@@ -32,7 +32,7 @@ fn int32 serves(const ref TlsConfig server, Verify mode, bool tls12, const ref s
     if (tls12) { Result<Unit, TlsError> pin = c.versions(min: TlsVersion::Tls12, max: TlsVersion::Tls12); }
     Result<Session, TlsError> s = connect(client: c, server: server, name: name);
     Session pair = match (give s) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: what.concat(other: ": session")); } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     if (!completed(o: o)) { return check(ok: false, what: what.concat(other: ": the handshake (").concat(other: describe(o: o)).concat(other: ")")); }
     DynamicArray<uint8> got = pair.c().peerCertificate();
     DynamicArray<uint8> expected = pemBody(path: certPath(name: want.concat(other: ".crt")));

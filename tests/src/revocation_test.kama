@@ -49,7 +49,7 @@ fn Outcome attempt(const ref string certName, const ref string keyName, const re
     TlsConfig server = match (give sc) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "server config"); };
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<Session>(msg: "session"); };
-    return drive(c: pair.c(), s: pair.s());
+    return pair.handshake();
 }
 
 fn bool rejected(const ref Outcome o, uint32 want) {

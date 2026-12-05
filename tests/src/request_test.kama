@@ -39,7 +39,7 @@ fn int32 requestedCase(int32 policy, bool withCertificate, bool tls12, bool want
     string localhost = "localhost";
     Result<Session, TlsError> made = connect(client: c, server: s, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: what.concat(other: ": session")); } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     int32 f = check(ok: completed(o: o), what: what.concat(other: ": the handshake completes (").concat(other: describe(o: o)).concat(other: ")"));
     bool asked = pair.c().certificateRequested();
     string want = "false";
@@ -64,7 +64,7 @@ fn int32 sniWith(const ref TlsConfig c, const ref string name, bool wantSent, co
     TlsConfig s = server(policy: 0);
     Result<Session, TlsError> made = connect(client: c, server: s, name: name);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: what.concat(other: ": session")); } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     int32 f = check(ok: completed(o: o), what: what.concat(other: ": the handshake completes (").concat(other: describe(o: o)).concat(other: ")"));
     Optional<string> seen = pair.s().requestedServerName();
     bool right = match (give seen) { case Some(value: v): wantSent && v.equals(other: name); case None: !wantSent; };

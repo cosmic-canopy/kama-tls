@@ -9,9 +9,10 @@ over TLS unchanged.
 kama pkg add kama.json @kama/tls --version ^0.1.0     # from the official registry, registry.kama-lang.org
 ```
 
-Needs **kama ≥ 0.9.690** — declared as `"kama": ">=0.9.690"` in the manifest, so an older compiler is refused by
-name. (0.1.0 needed 0.9.519; 0.1.1 raised the floor to 0.9.523 for the registry's metadata keys, and 0.1.7 to 0.9.690
-for a library linked on Windows alone.) Tested, debug and release, on macOS arm64, Linux aarch64 and x86-64, and
+Needs **kama ≥ 0.9.1073** — declared as `"kama": ">=0.9.1073"` in the manifest, so an older compiler is refused by
+name. (0.1.0 needed 0.9.519; 0.1.1 raised the floor to 0.9.523 for the registry's metadata keys, 0.1.7 to 0.9.690
+for a library linked on Windows alone, and 0.1.9 to 0.9.1073 for std's renamed `IoError` constructor and
+`core::env::env`; 0.1.8 is the last version for compilers before them.) Tested, debug and release, on macOS arm64, Linux aarch64 and x86-64, and
 Windows x86-64. WebAssembly, TLS 1.2 resumption and bare metal are next ([docs/ROADMAP.md](docs/ROADMAP.md)).
 
 ## Using it

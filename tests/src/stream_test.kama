@@ -18,7 +18,7 @@ fn Setup ready(ref TlsConfig client, ref TlsConfig server) {
     string localhost = "localhost";
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Setup::Failed(why: e.message()); } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     if (!completed(o: o)) { return Setup::Failed(why: describe(o: o)); }
     return Setup::Ready(session: give pair);
 }
@@ -54,8 +54,8 @@ fn int32 versionTests() {
             f = f + check(ok: suite.length() > 0, what: "version: the cipher suite has a name");
             string hello = "hello, server";
             string back = "hello, client";
-            f = f + check(ok: carries(from: p.c(), to: p.s(), msg: hello), what: "data: client to server");
-            f = f + check(ok: carries(from: p.s(), to: p.c(), msg: back), what: "data: server to client");
+            f = f + check(ok: p.clientToServer(msg: hello), what: "data: client to server");
+            f = f + check(ok: p.serverToClient(msg: back), what: "data: server to client");
         }
         case Failed(why: w): { f = f + check(ok: false, what: "version: default handshake (".concat(other: w).concat(other: ")")); }
     };
@@ -69,7 +69,7 @@ fn int32 versionTests() {
         case Ready(session: p): {
             f = f + check(ok: isVersion(v: p.s().protocolVersion(), want: TlsVersion::Tls12), what: "version: TLS 1.2 when the client asks for it");
             string hello = "over TLS 1.2";
-            f = f + check(ok: carries(from: p.c(), to: p.s(), msg: hello), what: "data: over TLS 1.2");
+            f = f + check(ok: p.clientToServer(msg: hello), what: "data: over TLS 1.2");
         }
         case Failed(why: w): { f = f + check(ok: false, what: "version: TLS 1.2 handshake (".concat(other: w).concat(other: ")")); }
     };
@@ -124,7 +124,7 @@ fn int32 clientCertificateTests() {
     Result<Session, TlsError> m1 = connect(client: c1, server: s1, name: localhost);
     match (give m1) {
         case Ok(value: p): {
-            Outcome o = drive(c: p.c(), s: p.s());
+            Outcome o = p.handshake();
             bool serverRefused = match (o) { case ServerFailed(error: e): true; case _: false; };
             f = f + check(ok: serverRefused, what: "client cert: refused without one (".concat(other: describe(o: o)).concat(other: ")"));
         }
@@ -280,7 +280,7 @@ fn DynamicArray<uint8> pemBody(const ref string path) {
     string pem = match (give text) { case Ok(value: t): give t; case Err(error: e): fail::<string>(msg: "read pem"); };
     string b64 = "";
     bool inside = false;
-    foreach (string line in pem.split(sep: "\n")) {
+    foreach (string line in pem.split(separator: "\n")) {
         if (line.startsWith(prefix: "-----BEGIN")) { inside = true; }
         else if (line.startsWith(prefix: "-----END")) { inside = false; }
         else if (inside) { b64 = b64.concat(other: line.trim()); }
@@ -327,7 +327,7 @@ fn int32 channelBindingTests() {
         case Ok(value: p): {
             DynamicArray<uint8> early = p.c().tlsExporter();
             f = f + check(ok: early.length() == 0, what: "binding: no tls-exporter before the handshake");
-            Outcome o = drive(c: p.c(), s: p.s());
+            Outcome o = p.handshake();
             f = f + check(ok: completed(o: o), what: "binding: a second handshake (".concat(other: describe(o: o)).concat(other: ")"));
             DynamicArray<uint8> second = p.c().tlsExporter();
             f = f + check(ok: second.length() == 32 && !sameBytes(a: first.view(), b: second.view()), what: "binding: another session's tls-exporter differs");

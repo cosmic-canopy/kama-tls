@@ -6,6 +6,14 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+Needs **kama ≥ 0.9.1073**, and so do its tests.
+
+### Changed
+- **Needs kama 0.9.1073**, up from 0.9.690. std now makes an `IoError` with `IoError.make(kind:)`, which was
+  `IoError.of(kind:)`, and the environment's `env` lives in `core::env::env`. Neither spelling builds on the other side
+  of that change, so 0.1.8 is the version for compilers before it and this one is the version for compilers after. The
+  API is unchanged.
+
 ### Fixed
 - **`errorText(code:)` no longer negates the lowest `int32` in C.** For `-2147483648` the C side computed `-code`, which
   overflows (undefined behaviour), and handed the code on to Mbed TLS's `mbedtls_strerror`, which negates it again. Any

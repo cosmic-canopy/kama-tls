@@ -132,7 +132,7 @@ fn int32 peerNamesTests() {
     TlsConfig server = match (give sc) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "peer names: server config"); } };
     Result<Session, TlsError> made = connect(client: client, server: server, name: none);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "peer names: session"); } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     f = f + check(ok: completed(o: o), what: "peer names: handshake (".concat(other: describe(o: o)).concat(other: ")"));
     CertificateNames peer = pair.c().peerNames();
     string got = render(names: peer);

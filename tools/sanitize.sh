@@ -28,7 +28,7 @@ cat > "$tmp/kama.json" <<EOF2
   "name": "tls_tests",
   "version": "0.1.0",
   "kind": "executable",
-  "kama": ">=0.9.690",
+  "kama": ">=0.9.1073",
   "entry": "src/main.kama",
   "dependencies": { "@kama/tls": { "path": "$ROOT" } },
   "csources": [{ "path": "csrc/windows_roots.c", "compileFor": ["OS_WINDOWS"] }, "csrc/raw_client.c"],

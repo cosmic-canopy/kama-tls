@@ -50,7 +50,7 @@ unsafe fn int32 sessionCase(bool tls12, bool log, const ref string what) {
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: what.concat(other: ": session")); } };
     if (log) { pair.c().logKeys(); pair.s().logKeys(); }
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     f = f + check(ok: completed(o: o), what: what.concat(other: ": handshake (").concat(other: describe(o: o)).concat(other: ")"));
     DynamicArray<string> mine = pair.c().takeKeyLog();
     DynamicArray<string> theirs = pair.s().takeKeyLog();

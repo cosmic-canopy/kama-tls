@@ -69,8 +69,8 @@ fn bool isWouldBlock(const ref IoError e) { return match (e.kind()) { case Would
 fn IoError ioErrorOf(const ref TlsError e) {
     return match (e) {
         case Io(error: x): x;
-        case Closed: IoError.of(kind: IoErrorKind::UnexpectedEof);
-        case _: IoError.of(kind: IoErrorKind::Other);
+        case Closed: IoError.make(kind: IoErrorKind::UnexpectedEof);
+        case _: IoError.make(kind: IoErrorKind::Other);
     };
 }
 
@@ -161,7 +161,7 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
             Result<bool, IoError> pushed = this.pushOut();
             match (pushed) { case Ok(value: v): { } case Err(error: e): { return Result::Err(error: e); } };
             if (rc == CLOSED) { this.finished = true; return Result::Ok(value: 0); }
-            if (rc == TRUNCATED) { return Result::Err(error: IoError.of(kind: IoErrorKind::UnexpectedEof)); }
+            if (rc == TRUNCATED) { return Result::Err(error: IoError.make(kind: IoErrorKind::UnexpectedEof)); }
             if (rc != WANT_READ) { return Result::Err(error: this.engineFailed(code: rc)); }
             Result<isize, IoError> pulled = this.pullIn();
             match (pulled) {
@@ -190,7 +190,7 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
         Result<bool, IoError> pushed = this.pushOut();
         bool allOut = false;
         match (pushed) { case Ok(value: v): { allOut = v; } case Err(error: e): { return Result::Err(error: e); } };
-        if (!allOut) { return Result::Err(error: IoError.of(kind: IoErrorKind::WouldBlock)); }
+        if (!allOut) { return Result::Err(error: IoError.make(kind: IoErrorKind::WouldBlock)); }
         return this.inner.flush();
     }
 
@@ -359,7 +359,7 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
         };
         bool done = match (where) { case Done: true; case _: false; };
         if (done) { return Result::Ok(value: Unit::Unit); }
-        return Result::Err(error: IoError.of(kind: IoErrorKind::WouldBlock));
+        return Result::Err(error: IoError.make(kind: IoErrorKind::WouldBlock));
     }
 
     // The engine failed: remember why, for `tlsError()`, and answer it as data.
@@ -371,7 +371,7 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
     // An engine failure as the `IoError` a read, write or flush answers. `tlsError()` says what it was.
     fn IoError engineFailed(int32 code) {
         this.failedWith = code;
-        return IoError.of(kind: IoErrorKind::Other);
+        return IoError.make(kind: IoErrorKind::Other);
     }
 
     // An engine failure as data: a rejected certificate says which checks failed, a fatal alert from the peer

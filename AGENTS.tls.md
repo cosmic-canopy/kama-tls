@@ -4,7 +4,7 @@ The two generated files carry the general rules: `AGENTS.md` is the language, `A
 a publishable library needs. Both are written by `kama agents install` and are **not** hand-edited. This file
 is the project-specific third, and it is the one to edit.
 
-**Read [docs/ROADMAP.md](docs/ROADMAP.md) first.** The package and its tests need **kama ≥ 0.9.690** (`"kama"` in
+**Read [docs/ROADMAP.md](docs/ROADMAP.md) first.** The package and its tests need **kama ≥ 0.9.1073** (`"kama"` in
 `kama.json` and `tests/kama.json`). A registry version is permanent: a change ships as a new version, and only on the
 maintainer's word.
 

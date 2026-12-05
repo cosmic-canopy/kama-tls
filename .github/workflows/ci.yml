@@ -37,7 +37,7 @@ jobs:
     env:
       # Pinned rather than `latest`, so a compiler release cannot turn this repository red without a commit. It is
       # the package's "kama" floor (kama.json), which the tests share (tests/kama.json), and is raised with it.
-      KAMA_VERSION: v0.9.690
+      KAMA_VERSION: v0.9.1073
     steps:
       - uses: actions/checkout@v5
 

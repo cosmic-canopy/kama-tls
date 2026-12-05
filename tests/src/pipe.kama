@@ -56,11 +56,11 @@ type resource PipeEnd implements ReliableStream {
     ctor make(Shared<Wires> wires, bool isA) { this.wires = give wires; this.isA = isA; this.writesBlocked = false; }
     public fn Result<isize, IoError> read(View<uint8> into) {
         isize n = this.wires.receive(atA: this.isA, into: into);
-        if (n < 0) { return Result::Err(error: IoError.of(kind: IoErrorKind::WouldBlock)); }
+        if (n < 0) { return Result::Err(error: IoError.make(kind: IoErrorKind::WouldBlock)); }
         return Result::Ok(value: n);
     }
     public fn Result<isize, IoError> write(ConstView<uint8> bytes) {
-        if (this.writesBlocked) { return Result::Err(error: IoError.of(kind: IoErrorKind::WouldBlock)); }
+        if (this.writesBlocked) { return Result::Err(error: IoError.make(kind: IoErrorKind::WouldBlock)); }
         this.wires.send(fromA: this.isA, b: bytes);
         return Result::Ok(value: bytes.length());
     }

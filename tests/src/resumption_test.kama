@@ -41,10 +41,10 @@ fn TlsConfig withTickets(bool server, int64 secs) {
 fn Optional<TlsSession> sessionFrom(const ref TlsConfig client, const ref TlsConfig server, const ref string name) {
     Result<Session, TlsError> made = connect(client: client, server: server, name: name);
     Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
-    Outcome o = drive(c: p.c(), s: p.s());
+    Outcome o = p.handshake();
     if (!completed(o: o)) { return Optional::None; }
     string ping = "ping"; string pong = "pong";
-    if (!carries(from: p.c(), to: p.s(), msg: ping) || !carries(from: p.s(), to: p.c(), msg: pong)) { return Optional::None; }
+    if (!p.clientToServer(msg: ping) || !p.serverToClient(msg: pong)) { return Optional::None; }
     return p.c().takeSession();
 }
 
@@ -75,7 +75,7 @@ fn Resume resume(const ref TlsConfig client, const ref TlsConfig server, const r
     Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Resume::Failed(why: e.message()); } };
     int32 offered = codeOf(r: p.c().resumeWith(session: give session));
     if (offered != 0) { return Resume::Refused(code: offered); }
-    Outcome o = drive(c: p.c(), s: p.s());
+    Outcome o = p.handshake();
     if (!completed(o: o)) { return Resume::Failed(why: describe(o: o)); }
     bool cr = p.c().resumed();
     bool sr = p.s().resumed();
@@ -93,10 +93,10 @@ fn int32 resumeTests() {
 
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session first = match (give made) { case Ok(value: x): give x; case Err(error: e): { string m = e.message(); := fail::<Session>(msg: "session: ${m}"); } };
-    Outcome o1 = drive(c: first.c(), s: first.s());
+    Outcome o1 = first.handshake();
     f = f + check(ok: completed(o: o1) && !first.c().resumed() && !first.s().resumed(), what: "resume: a first handshake is a full one (".concat(other: describe(o: o1)).concat(other: ")"));
     string ping = "ping"; string pong = "pong";
-    f = f + check(ok: carries(from: first.c(), to: first.s(), msg: ping) && carries(from: first.s(), to: first.c(), msg: pong), what: "resume: data on the first connection");
+    f = f + check(ok: first.clientToServer(msg: ping) && first.serverToClient(msg: pong), what: "resume: data on the first connection");
     DynamicArray<uint8> cert1 = first.c().peerCertificate();
     DynamicArray<uint8> end1 = first.c().tlsServerEndPoint();
     DynamicArray<uint8> exp1 = first.c().tlsExporter();
@@ -109,9 +109,9 @@ fn int32 resumeTests() {
     Result<Session, TlsError> made2 = connect(client: client, server: server, name: localhost);
     Session second = match (give made2) { case Ok(value: x): give x; case Err(error: e): { string m = e.message(); := fail::<Session>(msg: "session: ${m}"); } };
     f = f + check(ok: codeOf(r: second.c().resumeWith(session: give t1)) == 0, what: "resume: a session from this configuration, for this name, is offered");
-    Outcome o2 = drive(c: second.c(), s: second.s());
+    Outcome o2 = second.handshake();
     f = f + check(ok: completed(o: o2) && second.c().resumed() && second.s().resumed(), what: "resume: the second handshake resumes, on both sides (".concat(other: describe(o: o2)).concat(other: ")"));
-    f = f + check(ok: carries(from: second.c(), to: second.s(), msg: ping) && carries(from: second.s(), to: second.c(), msg: pong), what: "resume: data over a resumed session");
+    f = f + check(ok: second.clientToServer(msg: ping) && second.serverToClient(msg: pong), what: "resume: data over a resumed session");
     DynamicArray<uint8> cert2 = second.c().peerCertificate();
     DynamicArray<uint8> end2 = second.c().tlsServerEndPoint();
     f = f + check(ok: cert2.length() > 0 && sameBytes(a: cert1.view(), b: cert2.view()), what: "resume: a resumed client still has the server's certificate");
@@ -319,7 +319,7 @@ fn int32 heldTicketTests() {
     // The ticket and the server's first data arrive together: the client's first read answers the data.
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): { string m = e.message(); := fail::<Session>(msg: "session: ${m}"); } };
-    Outcome o = drive(c: p.c(), s: p.s());
+    Outcome o = p.handshake();
     string hello = "hello";
     Result<Unit, IoError> w = writeAll(w: p.s(), bytes: hello.bytes());
     Result<isize, IoError> r = p.c().read(into: buf.viewMut());
@@ -331,7 +331,7 @@ fn int32 heldTicketTests() {
     // The server's handshake alone sends the ticket: a client read finds no data, but takes the ticket.
     Result<Session, TlsError> made2 = connect(client: client, server: server, name: localhost);
     Session q = match (give made2) { case Ok(value: x): give x; case Err(error: e): { string m = e.message(); := fail::<Session>(msg: "session: ${m}"); } };
-    Outcome o2 = drive(c: q.c(), s: q.s());
+    Outcome o2 = q.handshake();
     Result<isize, IoError> r2 = q.c().read(into: buf.viewMut());
     bool nothing = match (r2) { case Ok(value: k): false; case Err(error: e): true; };
     Optional<TlsSession> kept2 = q.c().takeSession();
@@ -339,7 +339,7 @@ fn int32 heldTicketTests() {
     f = f + check(ok: completed(o: o2) && nothing && ticket, what: "held ticket: the server's handshake sends its ticket");
     // And the client writes on after a read that took only the ticket.
     string after = "after";
-    f = f + check(ok: carries(from: q.c(), to: q.s(), msg: after), what: "held ticket: a write after a read that took only the ticket");
+    f = f + check(ok: q.clientToServer(msg: after), what: "held ticket: a write after a read that took only the ticket");
     return f;
 }
 

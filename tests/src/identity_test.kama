@@ -28,7 +28,7 @@ fn bool acceptedBy(ref TlsConfig client) {
     string localhost = "localhost";
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return false; } };
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     return completed(o: o);
 }
 
@@ -108,7 +108,7 @@ fn int32 sessionStateTests() {
     Result<Session, TlsError> made = connect(client: client, server: server, name: localhost);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "state: session"); } };
     f = f + check(ok: pair.c().keyBits() == 0, what: "state: no key bits before the handshake");
-    Outcome o = drive(c: pair.c(), s: pair.s());
+    Outcome o = pair.handshake();
     f = f + check(ok: completed(o: o), what: "state: handshake (".concat(other: describe(o: o)).concat(other: ")"));
     string suite = pair.c().cipherSuite();
     isize bits = pair.c().keyBits();

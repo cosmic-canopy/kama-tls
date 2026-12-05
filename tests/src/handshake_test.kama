@@ -1,7 +1,7 @@
 // Client and server handshakes over the in-memory pipe, against the throwaway PKI tools/gen-certs.sh writes
 // (its directory arrives as KTLS_TEST_CERTS, set by tools/test.sh). Every expectation about a certificate is
 // one the openssl CLI agrees with: the files are made by it, and their DER is read back here independently.
-import { core::println, core::env, std::io::IoError, std::io::writeAll, std::collections::DynamicArray,
+import { core::println, core::env::env, std::io::IoError, std::io::writeAll, std::collections::DynamicArray,
          std::collections::FixedArray, std::collections::ConstView, std::fs::readText, std::encoding::base64::decode as b64decode,
          std::encoding::base64::DecodeError, std::digest::sha256::sha256,
          tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress,
@@ -115,6 +115,11 @@ type resource Session {
     public ctor make(TlsStream<PipeEnd> client, TlsStream<PipeEnd> server) { this.client = give client; this.server = give server; }
     public fn ref TlsStream<PipeEnd> c() { return this.client; }
     public fn ref TlsStream<PipeEnd> s() { return this.server; }
+    // Calls that take both ends take them here, as two fields: `p.handshake()` would hand one call two
+    // mutable borrows of the same session, which kama refuses.
+    public fn Outcome handshake() { return drive(c: this.client, s: this.server); }
+    public fn bool clientToServer(const ref string msg) { return carries(from: this.client, to: this.server, msg: msg); }
+    public fn bool serverToClient(const ref string msg) { return carries(from: this.server, to: this.client, msg: msg); }
 }
 
 fn Result<Session, TlsError> connect(const ref TlsConfig client, const ref TlsConfig server, const ref string name) {
@@ -139,7 +144,7 @@ fn Outcome attempt(Verify mode, const ref string ca, const ref string certName, 
     TlsConfig server = match (give sc) { case Ok(value: x): give x; case Err(error: e): { string m = e.message(); := fail::<TlsConfig>(msg: "server config: ${m}"); } };
     Result<Session, TlsError> made = connect(client: client, server: server, name: name);
     Session pair = match (give made) { case Ok(value: x): give x; case Err(error: e): { string m = e.message(); := fail::<Session>(msg: "session: ${m}"); } };
-    return drive(c: pair.c(), s: pair.s());
+    return pair.handshake();
 }
 
 fn int32 verificationTests() {
