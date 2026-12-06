@@ -276,7 +276,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Fix:** `ktls_error_text` answers "an unknown error code" for any code below -0xFFFF, before either negation.
 - **Regression test:** `words_test`'s `codeWordTests`, for `INT32_MIN` and -65536. It also fails without a sanitizer,
   on the words. `fuzz_cert` runs past it.
-- **State:** fixed, unreleased.
+- **State:** fixed in 0.1.9 (2026-12-05).
 
 ### Upstream issues to assess
 

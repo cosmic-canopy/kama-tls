@@ -69,7 +69,7 @@ production-grade package still needs, and the plan for a full security audit:
      - a deterministic RNG and clock, so all 68 recorded stream seeds replay to the end of their handshakes;
      - the corpus reaches 117 of `csrc/ktls.c`'s 119 functions;
      - runs of 30 minutes to an hour per target, millions of inputs, and no crash, leak or hang beyond two findings:
-       - S-14, undefined behaviour in `errorText` for `INT32_MIN`, fixed under `[Unreleased]` with a test;
+       - S-14, undefined behaviour in `errorText` for `INT32_MIN`, fixed in 0.1.9 with a test;
        - S-12, Mbed TLS's `memcmp(NULL, NULL, 0)` on an empty name, which is upstream's.
    - Next: the TCP server for tlsfuzzer, then the hardening that the decisions call for. T1, T11, T3's fail-closed step
      and S-7 change what verifies, so they ship as 0.2.0 (S-7 there is for the maintainer to confirm).

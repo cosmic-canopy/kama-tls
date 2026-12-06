@@ -18,7 +18,8 @@ The other stacks are named only as references, as `AGENTS.tls.md` allows.
 
 ## 1. Where it stands
 
-- **Released:** 0.1.0 to 0.1.8; 0.1.8 (2026-10-24) is TLS 1.3 session resumption. The `"kama"` floor is 0.9.690.
+- **Released:** 0.1.0 to 0.1.9; 0.1.8 (2026-10-24) is TLS 1.3 session resumption, and 0.1.9 (2026-12-05) builds on
+  kama 0.9.1073 and fixes S-14. The `"kama"` floor is 0.9.1073.
 - **Platforms:**
   - in CI: macOS arm64, Linux x86-64 and Windows x86-64;
   - by hand: Linux aarch64.
