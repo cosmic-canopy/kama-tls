@@ -13,7 +13,7 @@ holds several identities and chooses one per handshake by SNI (phase 5); 0.1.5 (
 configurations fixed (phase 6); 0.1.6 (2026-10-20), builds on kama 0.9.690 and later, and its tests need 0.9.690;
 0.1.7 (2026-10-22), Windows (phase 7), which raises the floor to 0.9.690.
 
-0.1.8 (2026-10-24) is TLS 1.3 session resumption (phase 9), built and gated on the Windows machine. It also fixes a
+0.1.8 (2026-10-24) is TLS 1.3 session resumption (phase 9), built and gated on Windows. It also fixes a
 client read that could wait on the transport for bytes it held, against any server that sends TLS 1.3 tickets.
 
 **Triage, 2026-10-24: read [docs/TRIAGE.md](TRIAGE.md) before choosing the next work.** It covers what a
@@ -77,7 +77,7 @@ production-grade package still needs, and the plan for a full security audit:
    unchanged.
 
 **WebAssembly (phase 8) is on the Mac.** The maintainer moved phase 8 to the Mac on 2026-10-22.
-- It needs emcc and node. The Mac's `kama-dev` container has them, and the Windows machine does not.
+- It needs emcc and node. kama's `kama-dev` image has them.
 - kama has never built for wasm on a Windows host.
 
 Phase 9 is the same on every platform, so it went first, on Windows. Then come resumption on TLS 1.2 (phase 10) and
@@ -538,7 +538,7 @@ Settle each one by building:
 **Where it runs.** The leg needs emcc and node.
 - On the Mac they are in `localhost/kama-dev` (podman), with a Linux kama inside the container, as the Linux aarch64
   leg is run (`AGENTS.tls.md`).
-- The Windows machine has node 24.21 in msys2's UCRT64, and emscripten 6.0.11 is a pacman package there
+- On Windows, msys2's UCRT64 has node, and emscripten is a pacman package there
   (`mingw-w64-ucrt-x86_64-emscripten`). But kama has never driven emcc on a Windows host, and kama's own docs run its
   wasm leg in a container.
 - CI: a job on `ubuntu-latest` with emsdk. kama's own wasm job uses `mymindstorm/setup-emsdk` with no version; this

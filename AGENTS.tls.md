@@ -160,15 +160,14 @@ maintainer's word.
   `IoError` is a kind plus an OS code, and only std can attach a code, so the engine's cannot ride in it.
   `TlsStream.tlsError()` rebuilds the `TlsError` from the kept code: `Certificate` or `Handshake` before the
   handshake finished, `Session` after. A transport failure stays the transport's own `IoError`.
-- **Run the gate with the dev compiler by its full path:** `KAMA=$PWD/../cstar/out/Darwin-arm64/kama tools/test.sh`.
-  The compiler finds std and its runtime headers relative to its own path, so run through `PATH` it fails with
-  `cannot resolve module 'std::fs'`. The Linux aarch64 leg is the same script inside `localhost/kama-dev`
-  (podman), with `../cstar/out/Linux-aarch64/kama` copied to `/k/out/L/kama` and `/k/lib` and `/k/include`
-  linked to cstar's.
-- **The Windows leg is the same script under Git Bash**, with msys2's UCRT64 clang first on the PATH:
-  `PATH=/c/msys64/ucrt64/bin:$PATH KAMA=$PWD/../kama/out/UCRT64-x86_64/kama.exe tools/test.sh`.
-  The compiler there is `../kama` built with `make` under msys2 UCRT64. A release works the same way, extracted
-  anywhere. CI's Windows leg uses the release with zig bundled instead, so the compiler is part of the pin.
+- **Run the gate with `KAMA` naming the compiler by its full path:** `KAMA=<kama> tools/test.sh`, where `<kama>` is a
+  release's `bin/kama` or a kama checkout's `out/<platform>/kama`. The compiler finds std and its runtime headers
+  relative to its own path, so run through `PATH` it fails with `cannot resolve module 'std::fs'`. The Linux aarch64
+  leg is the same script inside kama's `kama-dev` image (podman; kama's `tools/cdev build-image` builds it), with a
+  Linux kama in the container beside its own `lib/` and `include/`.
+- **The Windows leg is the same script under Git Bash**, with msys2's UCRT64 `bin` first on the PATH and `KAMA` naming a
+  `kama.exe`: one built with `make` under msys2 UCRT64, or a release extracted anywhere. CI's Windows leg uses the
+  release with zig bundled instead, so the compiler is part of the pin.
   - Git Bash and msys2's bash both rewrite a POSIX path in an environment variable for a Windows program, so
     `KTLS_TEST_CERTS` arrives as `C:/…` and `tools/test.sh` needs no Windows branch (checked 2026-10-22).
 - **`trustSystem()` on Windows imports the certificate store; it never probes a bundle path.** There
