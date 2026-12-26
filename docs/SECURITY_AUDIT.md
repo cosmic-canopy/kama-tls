@@ -48,20 +48,24 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 ### Carried in from the triage
 
 Each was found and sourced in TRIAGE §3, where the full evidence is. The decisions are the maintainer's, from
-2026-10-25.
+2026-10-25. T12 to T15 were added and decided on 2026-12-26.
 
 | ID | Severity | Area | Finding | Decision | State |
 |---|---|---|---|---|---|
 | T3 | **High** | B | A non-critical nameConstraints is ignored, so a constrained CA can issue for any name, and that is accepted under `Verify::Full`. A critical one fails the chain. x509-limbo, 2026-10-26: see the note below. | Fail closed now. Enforce before 1.0, as a carried patch. | decided |
 | T2 | Medium | C | A peer's TLS 1.3 KeyUpdate ends the connection (interop). ktls cannot rekey, so its own key could pass RFC 8446 §5.5's limit on a very long connection. | Carry a patch that answers and rekeys, and offer it upstream. | decided |
+| T12 | Medium | B | A server name with a trailing dot is sent as SNI and matched as written, so `localhost.` fails against a server for `localhost` (interop). It fails closed. | Take one dot off, and refuse an empty label. | decided (0.2.0) |
 | T11 | Low | B | With no SAN, a host name is matched against the CN. The certificate must still chain to a trusted CA and name the host. x509-limbo: `webpki::san::no-san` and `bettertls::nameconstraints::tc736` are accepted, which Go, rustls-webpki and pyca refuse. The fix must also change the server's SNI choice (S-5). | SANs only by default, with an opt-in CN switch. | decided |
 | T1 | Low | C | Weak and legacy suites are offered: CCM_8, and CBC with HMAC-SHA1. The handshake's integrity stops a forced downgrade, so a peer has to choose them. | An allow-list that callers may only narrow. | decided |
 | T6 | Low | H | The vendored C is built at `-O3` in release, where Mbed TLS recommends `-O2` for its constant-time code. | Ask kama (KTLS-4); state `-O3` meanwhile. | decided |
 | T7 | Low | E | What crosses into kama is not wiped: exporter values, key-log strings, plaintext. | Document now; area E designs the wiping, for the maintainer's review. | decided |
 | T9 | Low | K | There is no `SECURITY.md`. | Write it (TRIAGE §6.4). | open |
 | T10 | Low | I | CI pins `actions/checkout` by tag, and fetches `install.sh` unpinned. The `limbo` job (2026-10-26) pins its checkout by commit from the start; the `test` job is still to do. | Pin both (TRIAGE §6.4). | open |
+| T13 | Low | A | An idle session holds about 97 KB, and about 130 KB after a full record each way, so many idle connections cost a server more memory than they need to. | Release this package's staging when idle, with S-1 and S-2, before 1.0. Mbed TLS's buffers go upstream first. | decided |
 | T4 | Info | C | No post-quantum key exchange. | Upstream, with a deadline. | decided |
 | T5 | Info | — | No OCSP stapling, certificate compression, ECH, EdDSA certificates or post-handshake auth. | Known differences. | decided |
+| T14 | Info | C | ChaCha20 is offered first even where AES runs in hardware. | T1's list takes its order from the CPU. A server follows its client's order under TLS 1.2 too. | decided (0.2.0) |
+| T15 | Info | K | A certificate's failures have no exported names, and a wrong name is described as a CN mismatch. | Exported constants, and ktls's own words, with S-13. | decided (0.2.0) |
 | T8 | Info | G, K | 46 of 53 public methods are `unsafe fn`. That is not an API question, since kama's `unsafe` marks the body. | Shrink the trusted region in area G. | decided |
 
 **T3 and x509-limbo (2026-10-26).**
@@ -177,7 +181,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - It changes what verifies, so it ships with T1, T11 and T3 in 0.2.0.
 - **Regression test:** the five testcases leave `tools/limbo/expected.txt`. A CA with EKU emailProtection from
   `tools/gen-certs.sh`, in `handshake_test`.
-- **State:** open (0.2.0).
+- **State:** decided: fixed in 0.2.0 (the maintainer, 2026-12-26).
 
 #### S-8 · Low · B · Profile rules that Go or rustls-webpki enforce and Mbed TLS does not
 

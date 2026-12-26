@@ -61,8 +61,8 @@ production-grade package still needs, and the plan for a full security audit:
      - CI's new `limbo` job holds the answers to `tools/limbo/expected.txt`;
      - it confirmed T3 (800 valid chains refused; enforcement never tested) and T11;
      - it found **S-7 (High)**: an intermediate's EKU is not checked, so a CA restricted to S/MIME can issue a TLS
-       certificate that ktls accepts. The fix is a check in ktls's verify callback, and belongs in 0.2.0 beside T3;
-       that is for the maintainer to confirm.
+       certificate that ktls accepts. The fix is a check in ktls's verify callback, and ships in 0.2.0 beside T3
+       (confirmed by the maintainer, 2026-12-26).
      - it also found S-5, S-6, S-8, S-10 and S-11 (Low or Info), and S-9, which is not a defect.
    - **Fuzz harnesses, 2026-10-26** (`tools/fuzz.sh`, libFuzzer in `kama-dev`):
      - four targets on the buffer API, with ASan, UBSan and LSan, and PSA's key-slot count checked after each input;
@@ -72,7 +72,10 @@ production-grade package still needs, and the plan for a full security audit:
        - S-14, undefined behaviour in `errorText` for `INT32_MIN`, fixed in 0.1.9 with a test;
        - S-12, Mbed TLS's `memcmp(NULL, NULL, 0)` on an empty name, which is upstream's.
    - Next: the TCP server for tlsfuzzer, then the hardening that the decisions call for. T1, T11, T3's fail-closed step
-     and S-7 change what verifies, so they ship as 0.2.0 (S-7 there is for the maintainer to confirm).
+     and S-7 change what verifies, so they ship as 0.2.0.
+   - **T12 to T15, 2026-12-26** (TRIAGE §3): a server name's trailing dot, what an idle session holds, the suite order,
+     and names for a certificate's failures. T12, T14 and T15 join 0.2.0. T13 is a patch release. TRIAGE §6 has the order
+     of work, and §7 the maintainer's decisions of that day.
 3. Phase 8, WebAssembly, after the audit's first tools. Its [first steps](#webassembly-phase-8-on-the-mac) are
    unchanged.
 

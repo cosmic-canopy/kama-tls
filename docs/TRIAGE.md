@@ -1,8 +1,8 @@
 # Triage: what remains, and the security audit
 
 Prepared on 2026-10-24, for the next session and the maintainer. The maintainer's decisions were recorded on 2026-10-25
-(§7). Each fact here was read that day from the tree, the
-vendored sources, or upstream's releases. A claim about another TLS stack carries its source.
+and 2026-12-26 (§7). Each fact here was read that day from the tree, the vendored sources, or upstream's releases. T12 to T15 were
+added on 2026-12-26, each checked that day on 0.1.9. A claim about another TLS stack carries its source.
 - **Decide** marks a question only the maintainer settles.
 - **T-n** marks a finding already in hand, which becomes an audit finding once the audit opens.
 
@@ -100,7 +100,8 @@ From the ROADMAP's "On the Mac, next":
   - RFC 8446 §5.5 limits how much one key may protect: for AES-GCM, about 2^24.5 full records.
   - Upstream tracks it as [issue #10881](https://github.com/Mbed-TLS/mbedtls/issues/10881), opened 2026-08-06 and
     still open.
-  - **First step:** reproduce it against `openssl s_server`'s `k` command (send a KeyUpdate).
+  - **Reproduced 2026-12-26** against OpenSSL 4.1.0's `s_server -tls1_3`. After its `k` command (send a KeyUpdate), the
+    client's next read fails with "SSL - An unexpected message was received from our peer", and the connection is over.
   - **Decided (the maintainer, 2026-10-25):** carry a patch to the vendored Mbed TLS, and offer it upstream.
     - The patch answers a peer's KeyUpdate, including `update_requested`.
     - It lets ktls rekey before its own key reaches RFC 8446 §5.5's limit.
@@ -208,6 +209,94 @@ From the ROADMAP's "On the Mac, next":
     - By default, `Verify::Full` and the SNI choice use subjectAltNames alone.
     - A `TlsConfig` setter brings back RFC 6125 §6.4.4's fallback. libpq's verify-full still falls back, and the
       PostgreSQL docs make server certificates with only a CN.
+- **T12. A server name with a trailing dot is sent and matched as written.** `localhost.`, the absolute form, names the
+  same host as `localhost`. RFC 6066 §3 has the SNI name sent "without a trailing dot". Measured 2026-12-26 on 0.1.9.
+  - `ktls_session_new` gives Mbed TLS the name unchanged, which sends it as SNI and compares it with the SANs whole
+    (`x509_crt_check_cn`). It fails closed:
+    - OpenSSL 4.1.0's `s_server -servername localhost -servername_fatal` answers `localhost.` with `unrecognized_name`;
+    - without `-servername_fatal`, `Verify::Full` fails on the name.
+  - `127.0.0.1.` is not taken for an IP literal, so it goes out as SNI too. Under `Verify::Chain` even `.` does.
+  - Go 1.27.4 drops every trailing dot for the SNI (`hostnameInSNI`) but only one for the name check. So it accepts
+    `localhost.`, and refuses `localhost..` and `.`.
+  - A ktls server already ignores one trailing dot when it chooses an identity (`ktls_sni_seen`).
+  - **Fix:** take the dot off at the top of `ktls_session_new`, before anything reads the name.
+    - The SNI, the name check and the name a ticket is bound to then agree.
+    - It must come before the IP-literal test. After it, `127.0.0.1.` would become an IP literal sent as SNI.
+  - **Decided (the maintainer, 2026-12-26):** one dot comes off. A name that is then empty, or still ends in a dot, has an
+    empty label and is refused (-5), under every `Verify` mode.
+  - **Tests:**
+    - each form above, over the in-memory pipe, with the server's `requestedServerName()` showing what was sent;
+    - a session made for `localhost.` resumes on `localhost`.
+    - `identities_test`'s "a trailing dot is ignored" and the fuzz seed `s1-sni-localhost.` send their dot through
+      ktls's own client. After the fix they no longer test the server, so `raw_client.c` has to send it.
+- **T13. An idle session holds about 97 KB, and about 130 KB once it has carried a full record each way.** Measured
+  2026-12-26 on 0.1.9, macOS arm64: live heap per session, over 1,000 TLS 1.3 pairs with a P-256 certificate, client and
+  server averaged.
+
+  | Bytes per idle session | After the handshake | After one 16 KiB record each way |
+  |---|---|---|
+  | ktls's `in` and `out` buffers | 32,768 | 65,536 |
+  | `TlsStream.scratch` (from the source) | 17,408 | 17,408 |
+  | Mbed TLS's two record buffers | 33,434 | 33,434 |
+  | Everything else: contexts, keys, certificates | about 13,400 | about 13,400 |
+
+  - By peak resident size, over 1,000 and 3,000 pairs, it is about 105 KB after the handshake. Go 1.27.4 holds 9 to
+    14 KB, measured the same way after a small message each way.
+  - So 10,000 idle connections cost a server 1.0 to 1.3 GB, and 0.5 to 0.8 GB of that is this package's own staging.
+  - `in` and `out` start at 16 KiB, and a full record with its header and tag is larger. So the first one doubles the
+    buffer, which then stays at 32 KiB until the session is freed.
+  - **Step 1, this package's staging.** It leaves about 47 KB.
+    - Start each buffer at one whole record (`CHUNK`), so a full record does not double it.
+    - Free both when a read finds nothing and is about to wait. Freeing on every drain would allocate once per record in
+      a bulk transfer.
+    - Hold `scratch` only while bytes are moving.
+    - S-1 and S-2 change the same function (`ktls_buffer_append`), so the three are one piece of work.
+  - **Step 2, Mbed TLS's record buffers**, most of what is left. OpenSSL's `SSL_MODE_RELEASE_BUFFERS` is the precedent.
+    - `MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH` does not do it: it shrinks them only to a negotiated maximum fragment length.
+    - So it takes a change upstream, or a carried patch like T2's.
+  - About 3 KB of "everything else" is TLS 1.3 handshake state, which Mbed TLS 4.1.1 frees only with the session. It
+    frees TLS 1.2's at the end of the handshake. Area E should check which secrets it keeps.
+  - **Decided (the maintainer, 2026-12-26):** step 1 is required for 1.0, and comes before the P1 list. Step 2 goes upstream
+    first. Whether to carry a patch for it is decided again once T2's patch shows what carrying one costs.
+  - **Test:** the staging an idle session holds, after a handshake and after a full record, against a fixed ceiling.
+- **T14. ChaCha20 is offered first, even where AES runs in hardware.** The order is Mbed TLS's
+  (`ciphersuite_preference`), and a server that follows its client's order takes ChaCha20, as `s_server` does.
+  - Measured 2026-12-26 on Apple silicon, 256 MiB, release build:
+
+    | Suite | Downloaded from `s_server` | ktls at both ends, in memory |
+    |---|---|---|
+    | ChaCha20-Poly1305 | 462 to 483 ms | 841 to 870 ms |
+    | AES-128-GCM | 265 to 275 ms | 401 to 406 ms |
+    | AES-256-GCM | 265 to 292 ms | 426 to 458 ms |
+
+  - Go puts AES-GCM first when the CPU has AES and carry-less multiply, and ChaCha20 first elsewhere
+    (`hasAESGCMHardwareSupport`).
+  - **Fix, inside T1:** the allow-list has two orders, and a configuration takes one when it is made.
+    - The test is the one Mbed TLS makes for itself: `mbedtls_aesni_has_support`, asked for AES and for CLMUL, or
+      `MBEDTLS_AESCE_HAS_SUPPORT()`, which assumes support everywhere but Linux.
+    - A target with neither, such as wasm, puts ChaCha20 first.
+    - T1's setter chooses a subset, never an order. Go ignores the order of its `CipherSuites` too.
+  - **A ktls server is half of this.** Under TLS 1.3 Mbed TLS follows the client's order, and under TLS 1.2 the server's
+    own. A client that preferred AES-128-GCM got it under 1.3, and got ChaCha20 under 1.2.
+  - **Decided (the maintainer, 2026-12-26):** a server follows the client's order under TLS 1.2 too
+    (`mbedtls_ssl_conf_preference_order`). After T1 every suite on the list is strong, and the client knows whether its
+    own AES is fast.
+  - **Tests:** the suite negotiated matches what the detection says, and both orders hold the same suites.
+- **T15. A rejected certificate's reasons have no names, and the text for a wrong name is wrong.**
+  - `TlsError::Certificate(flags, reasons)` carries Mbed TLS's bits, and only `BADCERT_NO_CRL` is exported. The package's
+    own tests spell out four others (`handshake_test.kama`, `revocation_test.kama`).
+  - A wrong name reads "the certificate Common Name (CN) does not match with the expected CN".
+    - It says so when only the SANs were compared, and for an IP literal, which is never compared with the CN.
+    - After T11 the CN is not read at all by default.
+  - Go gives each failure its own type or reason: `x509.HostnameError`, `x509.UnknownAuthorityError`,
+    `x509.CertificateInvalidError` with `Expired`.
+  - **Fix:** names for the failures, and ktls's own words for a wrong name, such as "the server name is not among the
+    certificate's names". `ktls_verify_text` is where S-13 renders each flag on its own, so do both at once. The README
+    quotes the old text.
+  - **Decided (the maintainer, 2026-12-26):** exported constants beside `BADCERT_NO_CRL`, each pinned by a `_Static_assert`,
+    not an enum. One certificate can fail several checks at once, which a single enum value cannot say, and `flags` keeps
+    its type, so no caller breaks.
+  - **Tests:** each constant against a certificate that fails that way, and the new text for a host name and an IP literal.
 
 ## 4. Against production TLS stacks
 
@@ -299,11 +388,13 @@ offers.
 
 **P0: before calling this production grade.**
 - The audit (§5) and its findings.
-- T1: an allow-list of suites, with a setter for suites, groups and signature algorithms.
+- T1: an allow-list of suites, with a setter for suites, groups and signature algorithms. T14 (low) is the order of that
+  list.
 - T2: KeyUpdate.
 - T3: name constraints.
 - T9: `SECURITY.md`.
 - T11: CN fallback.
+- T12 (medium): a server name's trailing dot.
 
 **P1: what production users expect next**, in the order the maintainer decided on 2026-10-25:
 1. **The caller's verification hook**, through `mbedtls_ssl_set_verify`, with SPKI pinning as its common use. Every
@@ -316,6 +407,12 @@ offers.
 5. **Choosing a whole configuration per handshake**: ALPN, client auth and versions by SNI, as Go's
    `GetConfigForClient` and rustls's `Acceptor` do.
 6. **Phase 12**, OS verification.
+
+Added on 2026-12-26, in the place the maintainer confirmed that day. SECURITY_AUDIT.md rates T13 to T15 lower than here,
+because it judges by what an attacker gains.
+- **T13 (medium)**, what an idle session holds. Step 1 goes before item 1: it is small, and S-1 and S-2 open the same
+  function.
+- **T15 (low)**, names for a certificate's failures. It ships in 0.2.0 (§6), because that release adds reasons.
 
 **Post-quantum key exchange (T4)** follows its own deadline: Mbed TLS's ML-KEM, or ours once the audit's fixes are in.
 
@@ -399,7 +496,7 @@ findings gate 1.0.
 - **The IP path** (`ktls_verify_ip_cb`): IPv4-mapped IPv6, shortened forms such as `127.1`, zone ids.
 - **Hostname matching in Mbed TLS:**
   - wildcards: a partial label (`f*.example.com`), and a wildcard not in the left-most label;
-  - a trailing dot, and case;
+  - a trailing dot (T12), and case;
   - A-labels (IDNA).
 
   Compare it with RFC 6125. Also check that the server's SNI selection covers exactly what clients then accept.
@@ -523,14 +620,25 @@ upstream's, and are not a re-run of it.
    3. areas A to K;
    4. findings, then fixes, each a patch release with its regression test.
 4. **The hardening the decisions call for:**
-   - T1's allow-list, with its narrowing setter;
+   - T1's allow-list, with its narrowing setter, in T14's order;
    - T11: SANs only, with the CN switch;
+   - T12: the trailing dot;
    - T3 failing closed;
+   - T15: names for a certificate's failures;
    - `SECURITY.md` (T9) and the CI pins (T10);
    - `tools/vendor-mbedtls.sh` learning to apply named patches, then T2's KeyUpdate patch and T3's enforcement patch,
      each offered upstream.
 
-   T1, T11 and T3's first step change what verifies and what is negotiated, so they ship together as 0.2.0.
+   T1, T11 and T3's first step change what verifies and what is negotiated, so they ship together as 0.2.0. The items
+   added on 2026-12-26 fit that plan so:
+   - **T12 and T14 belong in 0.2.0** by the same rule. T14 is T1's own list. T12 is the same name check as T11.
+   - **T15 ships with them.** T3's first step and S-7 give a certificate new reasons to be refused, and T11 makes the old
+     text for a wrong name untrue.
+   - **T13 stays out.** It changes neither, so its step 1 is a patch release of its own, with S-1 and S-2.
+   - **S-7** (SECURITY_AUDIT.md) is in 0.2.0 too, as the maintainer confirmed on 2026-12-26.
+
+   Build 0.2.0 in this order: T1 with T14; T12, then T11 with S-5; T3's first step with S-7; then T15 with S-13, which
+   names what the others added.
 5. **The independent audit**, once step 3's High and Critical findings are fixed and step 4's patches are in.
 6. **P1, in the decided order (§4), and phases 8, 10, 12 and 11.**
    - Phases 8 and 10 come before 1.0.
@@ -539,7 +647,8 @@ upstream's, and are not a re-run of it.
 
 ## 7. Decisions for the maintainer
 
-All twelve were decided by the maintainer on 2026-10-25. Each is also recorded under its finding.
+The maintainer decided items 1 to 12 on 2026-10-25, and items 13 to 17 on 2026-12-26. Each is also recorded under its
+finding.
 1. **Cipher suites (T1):** an allow-list that callers may only narrow, covering suites, groups and signature
    algorithms.
 2. **KeyUpdate (T2):** carry a patch that answers and rekeys, and offer it upstream.
@@ -571,4 +680,10 @@ All twelve were decided by the maintainer on 2026-10-25. Each is also recorded u
     - phases 8 and 10 done;
     - the independent audit's findings addressed;
     - T7's wiping design decided;
+    - T13's step 1 shipped (added 2026-12-26);
     - the API reviewed for stability.
+13. **The trailing dot (T12):** one dot comes off, and a name with an empty label is refused.
+14. **An idle session's memory (T13):** step 1 before 1.0, ahead of the P1 list. Step 2 goes upstream first.
+15. **Whose suite order a TLS 1.2 server follows (T14):** the client's, as under TLS 1.3.
+16. **How a certificate's failures are named (T15):** exported constants.
+17. **S-7, an intermediate's extended key usage:** fixed in 0.2.0.
