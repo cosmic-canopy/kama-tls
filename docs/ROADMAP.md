@@ -1,5 +1,29 @@
 # Roadmap
 
+**Start here (2026-12-26).** 0.1.9 is the published version. The gate and x509-limbo are green on macOS arm64 with kama
+0.9.1344, and CI is green on `46a14c8`.
+1. **0.1.10: Mbed TLS 4.1.2, before anything else.** 4.1.1 lets a default client finish a handshake without key exchange
+   (SECURITY_AUDIT.md S-15, which has the trial's results).
+   - In `tools/vendor-mbedtls.sh` set `VERSION=4.1.2` and upstream's published hash,
+     `SHA256=392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126`. Run it and read the diff.
+   - Write S-15's test first, and see it fail on 4.1.1.
+   - Move the two x509-limbo lines in the same commit.
+   - Re-check what is written about 4.1.1: `ktls_pair_matches`'s comment, "Known differences", AGENTS.tls.md, the README.
+   - Run every leg: the gate on macOS and Linux aarch64, `sanitize.sh` both ways, `fuzz.sh smoke`, then CI.
+   - **For the maintainer:** S-15's question about underscores in host names.
+2. **0.2.0**, each part with its tests first, in this order. The findings are in TRIAGE §3 and SECURITY_AUDIT.md.
+   1. **T1 with T14**, in `ktls_config_new`: the suite list in the CPU's order, `mbedtls_ssl_conf_groups` and
+      `mbedtls_ssl_conf_sig_algs`, and the client's order on a server. The narrowing setters go through
+      `ktls_change_begin`. Their limits hold under TLS 1.2 only from Mbed TLS 4.1.2.
+   2. **T12**, at the top of `ktls_session_new`. **Then T11 with S-5:** Mbed TLS's own check still falls back to the CN,
+      so `ktls_verify_cb` has to flag a leaf without SANs. `ktls_identity_covers` follows the same rule.
+   3. **T3's first step with S-7**, in `ktls_verify_cb` above depth 0: nameConstraints found in `v3_ext`, and the EKU.
+      Both need new CAs from `tools/gen-certs.sh`, so raise its `GENERATION`.
+   4. **T15 with S-13**, in `ktls_verify_text`, naming the reasons the others added.
+3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
+4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K. The plan had this before the hardening.
+   0.2.0 is put first here because it closes the two High findings, T3 and S-7. **For the maintainer to confirm.**
+
 Where this is, 2026-10-24: `TlsConfig`, `TlsStream<S>` and `Certificate` are done and tested, debug and release, on
 macOS arm64, Linux aarch64 and x86-64, and Windows x86-64. Before 0.1.0 everything was exercised end to end against PostgreSQL 14–19, which added
 failures in words (alerts by name, key and PEM errors), the RFC 5929 SHA-224 fix, chain verification without SNI,
@@ -71,8 +95,8 @@ production-grade package still needs, and the plan for a full security audit:
      - runs of 30 minutes to an hour per target, millions of inputs, and no crash, leak or hang beyond two findings:
        - S-14, undefined behaviour in `errorText` for `INT32_MIN`, fixed in 0.1.9 with a test;
        - S-12, Mbed TLS's `memcmp(NULL, NULL, 0)` on an empty name, which is upstream's.
-   - Next: the TCP server for tlsfuzzer, then the hardening that the decisions call for. T1, T11, T3's fail-closed step
-     and S-7 change what verifies, so they ship as 0.2.0.
+   - T1, T11, T3's fail-closed step and S-7 change what verifies, so they ship as 0.2.0. The order of work is at the top
+     of this page.
    - **T12 to T15, 2026-12-26** (TRIAGE §3): a server name's trailing dot, what an idle session holds, the suite order,
      and names for a certificate's failures. T12, T14 and T15 join 0.2.0. T13 is a patch release. TRIAGE §6 has the order
      of work, and §7 the maintainer's decisions of that day.

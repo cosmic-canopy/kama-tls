@@ -53,6 +53,8 @@ The other stacks are named only as references, as `AGENTS.tls.md` allows.
     signature-algorithm restrictions not enforced on a chain, and a TLS 1.3 client accepting a HelloRetryRequest for
     a group it never offered.
   - 4.2.0 came out the same day with the same fixes, and is not LTS. Nothing newer had shipped as of 2026-10-24.
+  - **4.1.2 came out on 2026-11-16** with 22 more advisories, and one reaches a default ktls client (SECURITY_AUDIT.md
+    S-15). Vendoring it is 0.1.10, ahead of everything in §6.
 
 ## 2. Carried over
 
@@ -108,7 +110,7 @@ From the ROADMAP's "On the Mac, next":
     - It is dropped once a Mbed TLS release has the fix.
     - Documenting the failure was not production grade: every reference stack answers, and the issue had no
       comment, assignee or PR on 2026-10-25.
-    - Vendoring becomes 4.1.1 plus named patches. `tools/vendor-mbedtls.sh` applies each one after the tarball's hash
+    - Vendoring becomes one release plus named patches. `tools/vendor-mbedtls.sh` applies each one after the tarball's hash
       check, each patch carries its reason, and the audit reviews it.
 - **T3. Name constraints are not enforced, and a non-critical one is ignored.** Mbed TLS 4.1.1 defines only the
   extension's flag (`MBEDTLS_X509_EXT_NAME_CONSTRAINTS`) and does not parse it (`library/x509_crt.c`, lines

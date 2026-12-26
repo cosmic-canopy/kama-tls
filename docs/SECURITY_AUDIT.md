@@ -282,6 +282,50 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   on the words. `fuzz_cert` runs past it.
 - **State:** fixed in 0.1.9 (2026-12-05).
 
+#### S-15 · Medium · C, I · The vendored Mbed TLS 4.1.1 is one security release behind
+
+- **Evidence:** Mbed TLS [4.1.2](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.2) came out on 2026-11-16
+  with 22 advisories. ktls 0.1.9 shipped 4.1.1 on 2026-12-05. Found on 2026-12-26.
+- **What reaches ktls:**
+  - **CVE-2026-115490** (High upstream): a client that allows both TLS 1.2 and 1.3, ktls's default, can finish a TLS 1.3
+    handshake with no key exchange. Anyone who recorded the handshake can then compute the session's keys.
+    - Shown on ktls: a client was fed a ServerHello with legacy_version 0x0304, suite 0x1301 and no extensions. On
+      4.1.1 it goes on to wait for the server's Certificate. On 4.1.2 it refuses (-0x6E80). The rest of the
+      handshake was not tried.
+    - The server must still prove its certificate, so this is not impersonation under `Verify::Full`. Hence Medium here.
+    - **Until the upgrade:** a client pinned to one version with `versions(min:, max:)` refuses the message, on 4.1.1 too.
+  - CVE-2026-90471 and CVE-2026-93777 (Low): limits on groups and signature algorithms are not enforced under TLS 1.2.
+    T1's setter relies on both.
+  - CVE-2026-90475: a CRL setter that fails for lack of memory can empty the CRLs already loaded.
+  - CVE-2026-93843 (Low): a TLS 1.3 handshake that fails for lack of memory leaks a key slot.
+  - CVE-2026-50582 (Low): an encrypted private key can name an unbounded iteration count.
+  - Four side channels, for a local attacker: CVE-2026-115493, 93833, 93835 and 93842.
+  - CVE-2026-116462 is documented upstream, not fixed: a CRL's issuer is compared byte for byte. Under
+    `Revocation::Listed`, a CRL whose issuer is encoded differently is silently not applied. `Revocation::Complete`
+    refuses the chain. For area B.
+- **What does not:**
+  - CVE-2026-93831: `ktls_accept_ticket` has refused a TLS 1.3 ticket in a TLS 1.2 handshake since tickets arrived in 0.1.8.
+  - CVE-2026-93776 and 116375 need client-certificate rules that differ by SNI, and ktls has none.
+  - CVE-2026-115491 needs early data. 90469, 93844, 115488, 93845 and 115492 need features that are off or not vendored.
+  - CVE-2026-90470 needs a URI as the server name, and 115489 a function ktls does not call.
+- **A trial of 4.1.2**, 2026-12-26, in a scratch copy on macOS arm64 with kama 0.9.1344:
+  - only `VERSION` and `SHA256` change in `tools/vendor-mbedtls.sh`. `csources` and `cincludes` come out the same;
+  - the gate is green, debug and release, once `tests/src/main.kama` expects 4.1.2;
+  - `sanitize.sh address` is clean. The thread run, the fuzz smoke and the Linux and Windows legs were not tried;
+  - x509-limbo moves two lines:
+    - `webpki::aki::root-with-aki-missing-keyidentifier` is now accepted, by design (Mbed TLS #10253);
+    - `rfc5280::san::underscore-dns` is now refused. 4.1.2 compares a server name with the DNS SANs only when it is
+      letters, digits, hyphens and dots (`x509_crt_infer_name_type`). So `foo_bar.example.com` fails even against a
+      certificate that lists it. Go accepts it.
+- **Fix:** vendor 4.1.2, as 0.1.10.
+  - **Decide:** the underscore. Proposed: 0.1.10 takes upstream's rule and the CHANGELOG says so. Then 0.2.0, which gives
+    the client and the server one name rule (T11, T12, S-5), accepts underscores again.
+  - Nothing here notices a new Mbed TLS release. Proposed: a scheduled CI job that compares `VERSION` with the newest 4.1
+    tag, beside T9's promise of how fast an advisory ships.
+- **Regression test:** that ServerHello, fed to a ktls client with default versions, in `tests/csrc/` beside
+  `raw_client.c`. It must echo the ClientHello's session id.
+- **State:** open (0.1.10).
+
 ### Upstream issues to assess
 
 These are open Mbed TLS issues from 2026-08 that bear on how ktls uses Mbed TLS. Each becomes a finding, or "not a
