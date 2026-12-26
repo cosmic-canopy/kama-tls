@@ -10,19 +10,21 @@
    - Move the two x509-limbo lines in the same commit.
    - Re-check what is written about 4.1.1: `ktls_pair_matches`'s comment, "Known differences", AGENTS.tls.md, the README.
    - Run every leg: the gate on macOS and Linux aarch64, `sanitize.sh` both ways, `fuzz.sh smoke`, then CI.
-   - **For the maintainer:** S-15's question about underscores in host names.
+   - The CHANGELOG says that a host name with an underscore is refused until 0.2.0 (decided 2026-12-26).
+   - Add the scheduled CI job that compares `VERSION` with the newest Mbed TLS 4.1 tag (decided 2026-12-26).
 2. **0.2.0**, each part with its tests first, in this order. The findings are in TRIAGE §3 and SECURITY_AUDIT.md.
    1. **T1 with T14**, in `ktls_config_new`: the suite list in the CPU's order, `mbedtls_ssl_conf_groups` and
       `mbedtls_ssl_conf_sig_algs`, and the client's order on a server. The narrowing setters go through
       `ktls_change_begin`. Their limits hold under TLS 1.2 only from Mbed TLS 4.1.2.
    2. **T12**, at the top of `ktls_session_new`. **Then T11 with S-5:** Mbed TLS's own check still falls back to the CN,
       so `ktls_verify_cb` has to flag a leaf without SANs. `ktls_identity_covers` follows the same rule.
+      The same rule accepts a host name with an underscore again, which Mbed TLS 4.1.2's check refuses (S-15).
    3. **T3's first step with S-7**, in `ktls_verify_cb` above depth 0: nameConstraints found in `v3_ext`, and the EKU.
       Both need new CAs from `tools/gen-certs.sh`, so raise its `GENERATION`.
    4. **T15 with S-13**, in `ktls_verify_text`, naming the reasons the others added.
 3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
 4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K. The plan had this before the hardening.
-   0.2.0 is put first here because it closes the two High findings, T3 and S-7. **For the maintainer to confirm.**
+   0.2.0 goes first because it closes the two High findings, T3 and S-7 (decided 2026-12-26).
 
 Where this is, 2026-10-24: `TlsConfig`, `TlsStream<S>` and `Certificate` are done and tested, debug and release, on
 macOS arm64, Linux aarch64 and x86-64, and Windows x86-64. Before 0.1.0 everything was exercised end to end against PostgreSQL 14–19, which added

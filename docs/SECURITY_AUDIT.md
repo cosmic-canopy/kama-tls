@@ -318,13 +318,14 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
       letters, digits, hyphens and dots (`x509_crt_infer_name_type`). So `foo_bar.example.com` fails even against a
       certificate that lists it. Go accepts it.
 - **Fix:** vendor 4.1.2, as 0.1.10.
-  - **Decide:** the underscore. Proposed: 0.1.10 takes upstream's rule and the CHANGELOG says so. Then 0.2.0, which gives
-    the client and the server one name rule (T11, T12, S-5), accepts underscores again.
-  - Nothing here notices a new Mbed TLS release. Proposed: a scheduled CI job that compares `VERSION` with the newest 4.1
-    tag, beside T9's promise of how fast an advisory ships.
+- **Decided (the maintainer, 2026-12-26):**
+  - **Underscores:** 0.1.10 takes upstream's rule, and the CHANGELOG says so. 0.2.0, which gives the client and the server
+    one name rule (T11, T12, S-5), accepts them again.
+  - **A release watch:** nothing here notices a new Mbed TLS release. So a scheduled CI job compares `VERSION` with the
+    newest 4.1 tag, beside T9's promise of how fast an advisory ships.
 - **Regression test:** that ServerHello, fed to a ktls client with default versions, in `tests/csrc/` beside
   `raw_client.c`. It must echo the ClientHello's session id.
-- **State:** open (0.1.10).
+- **State:** decided (0.1.10; underscores again in 0.2.0).
 
 ### Upstream issues to assess
 

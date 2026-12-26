@@ -613,6 +613,9 @@ upstream's, and are not a re-run of it.
 
 ## 6. Order of work
 
+The maintainer changed this order on 2026-12-26. 0.1.10 (Mbed TLS 4.1.2, SECURITY_AUDIT.md S-15) comes first, then 0.2.0
+from step 4, and then the rest of step 3, which starts with the TCP server for tlsfuzzer.
+
 1. **Housekeeping:** §2's items 1, 2 and 5. **Done 2026-10-25.**
 2. **The maintainer's decisions** in §7, before code that depends on them. **Done 2026-10-25.**
 3. **The audit**, opened 2026-10-25 in [SECURITY_AUDIT.md](SECURITY_AUDIT.md):
@@ -649,7 +652,7 @@ upstream's, and are not a re-run of it.
 
 ## 7. Decisions for the maintainer
 
-The maintainer decided items 1 to 12 on 2026-10-25, and items 13 to 17 on 2026-12-26. Each is also recorded under its
+The maintainer decided items 1 to 12 on 2026-10-25, and items 13 to 20 on 2026-12-26. Each is also recorded under its
 finding.
 1. **Cipher suites (T1):** an allow-list that callers may only narrow, covering suites, groups and signature
    algorithms.
@@ -689,3 +692,6 @@ finding.
 15. **Whose suite order a TLS 1.2 server follows (T14):** the client's, as under TLS 1.3.
 16. **How a certificate's failures are named (T15):** exported constants.
 17. **S-7, an intermediate's extended key usage:** fixed in 0.2.0.
+18. **Host names with an underscore (S-15):** refused in 0.1.10, as Mbed TLS 4.1.2 does, and accepted again in 0.2.0.
+19. **0.2.0 before the tlsfuzzer server:** it closes the two High findings, T3 and S-7.
+20. **New Mbed TLS releases (S-15):** a scheduled CI job watches for them.
