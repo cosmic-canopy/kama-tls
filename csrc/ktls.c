@@ -568,26 +568,6 @@ static int32_t ktls_config_identity_may_start(const ktls_config *c)
     return 0;
 }
 
-/* Whether a private key pairs with a certificate's public key: the same key type, size and public key bytes.
-   mbedtls_pk_check_pair compares the two contexts' cached public halves, but TF-PSA-Crypto 1.1.1 (and 1.2.0)
-   leaves that cache empty for an RSA private key parsed from PKCS#8, OpenSSL 3's default form (pkparse.c derives
-   it only for PKCS#1), so it refuses every such pair. Here the private key's public half comes from PSA when the
-   cache is empty, as pkwrite.c does it. */
-static int ktls_pair_matches(const mbedtls_pk_context *pub, const mbedtls_pk_context *prv)
-{
-    if (pub->pk_info == NULL || prv->pk_info == NULL || pub->pub_raw_len == 0) return 0;
-    if (!PSA_KEY_TYPE_IS_KEY_PAIR(prv->psa_type) || pub->psa_type != PSA_KEY_TYPE_PUBLIC_KEY_OF_KEY_PAIR(prv->psa_type)) return 0;
-    if (mbedtls_pk_get_bitlen(pub) != mbedtls_pk_get_bitlen(prv)) return 0;
-    const uint8_t *raw = prv->pub_raw;
-    size_t len = prv->pub_raw_len;
-    uint8_t exported[MBEDTLS_PK_MAX_PUBKEY_RAW_LEN];
-    if (len == 0) {
-        if (psa_export_public_key(prv->priv_id, exported, sizeof exported, &len) != PSA_SUCCESS) return 0;
-        raw = exported;
-    }
-    return len == pub->pub_raw_len && memcmp(raw, pub->pub_raw, len) == 0;
-}
-
 /* An identity is loaded in two steps, so a caller can tell which one failed: the certificate chain (the first
    certificate is this side's, the rest its chain), then the private key, which must decrypt with the password
    and pair with the first certificate. Only then does the identity join the configuration; until then a wrong
@@ -635,7 +615,7 @@ static int32_t ktls_config_private_key_locked(ktls_config *c, const uint8_t *dat
     } else {
         rc = mbedtls_pk_parse_key(&id->key, data, len, pw, password_len);
     }
-    if (rc == 0 && !ktls_pair_matches(&id->cert.pk, &id->key)) rc = KTLS_ERR_KEY_MISMATCH;
+    if (rc == 0 && mbedtls_pk_check_pair(&id->cert.pk, &id->key) != 0) rc = KTLS_ERR_KEY_MISMATCH;
     if (rc == 0) rc = ktls_config_add_identity(c, id);
     if (rc != 0) { mbedtls_pk_free(&id->key); mbedtls_pk_init(&id->key); return rc; }
     c->pending = NULL;
@@ -658,7 +638,7 @@ static int32_t ktls_config_identity_files_locked(ktls_config *c, const char *cer
     rc = ktls_crt_parse_file(&id->cert, cert);
     if (rc > 0) rc = KTLS_ERR_INPUT;
     if (rc == 0) rc = ktls_pk_parse_keyfile(&id->key, key, (password != NULL && password[0] != 0) ? password : NULL);
-    if (rc == 0 && !ktls_pair_matches(&id->cert.pk, &id->key)) rc = KTLS_ERR_KEY_MISMATCH;
+    if (rc == 0 && mbedtls_pk_check_pair(&id->cert.pk, &id->key) != 0) rc = KTLS_ERR_KEY_MISMATCH;
     if (rc == 0) rc = ktls_config_add_identity(c, id);
     if (rc != 0) ktls_identity_free(id);
     return rc;

@@ -135,7 +135,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 #### S-5 · Low · B · A server chooses an identity by its CN when its client would not
 
-- **Evidence:** `ktls_identity_covers` (`csrc/ktls.c:865-883`), which scores identities for the SNI name, falls back
+- **Evidence:** `ktls_identity_covers` (`csrc/ktls.c:845-863`), which scores identities for the SNI name, falls back
   to the subject CNs when the leaf has no *dNSName* SAN. Mbed TLS's name check, which a ktls client runs, falls back
   to the CNs only when the certificate has no SAN extension at all (`x509_crt.c:3051-3096`).
 - **Reach:** a server holding several identities, one of them a certificate with IP SANs only and a host name in its
@@ -256,7 +256,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 #### S-13 · Info · K · Verification text is lost at its edges
 
 - **Evidence:** a direct call, 2026-10-26.
-  - `ktls_verify_text` renders Mbed TLS's reasons into a 1024-byte buffer (`csrc/ktls.c:1289`). All 20 known flags fit,
+  - `ktls_verify_text` renders Mbed TLS's reasons into a 1024-byte buffer (`csrc/ktls.c:1269`). All 20 known flags fit,
     in 1,012 bytes.
   - With an unknown bit as well, `mbedtls_x509_crt_verify_info` overflows the buffer, `n` becomes 0, and the text is
     empty.
@@ -273,7 +273,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 #### S-14 · Low · A · `errorText(code:)` negates `INT32_MIN` in C
 
 - **Evidence:** `tools/fuzz.sh run fuzz_cert`, 2026-10-26, stopped after 8 seconds on UBSan's signed-overflow check at
-  `csrc/ktls.c:1326`. `ktls_known_text` computes `-((-code) & 0xFF80)` for every code at or below -0x1000, and
+  `csrc/ktls.c:1306`. `ktls_known_text` computes `-((-code) & 0xFF80)` for every code at or below -0x1000, and
   `-INT32_MIN` overflows. Past that, `mbedtls_strerror` negates its argument the same way.
 - **Reach:** `errorText(code:)` is exported (`src/tls.kama`), so a caller passing `INT32_MIN` reaches undefined
   behaviour. Every code ktls and Mbed TLS return fits in 16 bits, so no peer reaches it.

@@ -75,6 +75,7 @@ From the ROADMAP's "On the Mac, next":
    TF-PSA-Crypto 1.2.0, where the vendored one is 1.1.1. Re-check the claim on 1.1.1, then correct the version.
    **Done 2026-10-25:** on 1.1.1 the claim holds only for an RSA key parsed from PKCS#8, OpenSSL 3's default form,
    and the docs now say so; a PKCS#1 key pairs. Upstream's 1.2.0 has the same code.
+   TF-PSA-Crypto 1.1.2, in Mbed TLS 4.1.2, fixes it, so 0.1.10 calls `mbedtls_pk_check_pair` and the workaround is gone.
 
 ## 3. Findings already in hand
 

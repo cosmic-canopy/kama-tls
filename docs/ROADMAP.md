@@ -624,10 +624,6 @@ verifier knows more:
   MAC instead of `certificate_required`. OpenSSL switches at its own Finished. This matters only when this package
   is the server; as a client it reads an OpenSSL server's alert. Under TLS 1.2, Mbed TLS sends no alert for a
   missing client certificate.
-- **`mbedtls_pk_check_pair` is not used.** In TF-PSA-Crypto 1.1.1 (and 1.2.0) it compares cached public halves, and
-  an RSA private key parsed from PKCS#8, OpenSSL 3's default form, has none, so it refuses every such pair; a PKCS#1
-  key gets its public half derived and pairs. ktls compares the public key it exports through PSA instead
-  (`ktls_pair_matches`). Worth reporting upstream; drop the workaround when a release fixes it.
 - **`trustSystem()` trusts roots, not the system's verifier.** On Linux and macOS it reads a CA bundle file; on macOS
   that is `/etc/ssl/cert.pem`, which Apple maintains, not the keychain. On Windows it imports the ROOT store, which
   lacks any root Windows has not yet downloaded. `SSL_CERT_FILE` overrides it everywhere, as with OpenSSL. Phase 12

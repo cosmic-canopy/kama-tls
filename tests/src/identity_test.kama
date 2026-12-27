@@ -72,6 +72,13 @@ fn int32 stepTests() {
     f = f + check(ok: words.equals(other: "the private key does not match the certificate"), what: "identity: the mismatch in words (".concat(other: words).concat(other: ")"));
     f = f + check(ok: codeOf(r: d.privateKey(bytes: keyPem.view(), password: nopw.bytes())) == 0, what: "identity: the right key after a wrong one");
 
+    TlsConfig ec = freshClient();
+    DynamicArray<uint8> ecCrt = bytesOf(name: "server-ec.crt");
+    DynamicArray<uint8> ecP8 = bytesOf(name: "server-ec-pkcs8.key");
+    f = f + check(ok: codeOf(r: ec.certificateChain(bytes: ecCrt.view())) == 0, what: "identity: an ECDSA chain loads");
+    f = f + check(ok: codeOf(r: ec.privateKey(bytes: keyPem.view(), password: nopw.bytes())) == -8, what: "identity: an RSA key does not pair with an ECDSA certificate");
+    f = f + check(ok: codeOf(r: ec.privateKey(bytes: ecP8.view(), password: nopw.bytes())) == 0, what: "identity: an ECDSA key as PKCS#8 pairs with it");
+
     TlsConfig e = freshClient();
     string junk = "not a certificate";
     f = f + check(ok: codeOf(r: e.certificateChain(bytes: junk.bytes())) < 0, what: "identity: bytes that are no certificate are refused");

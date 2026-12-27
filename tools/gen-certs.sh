@@ -11,6 +11,7 @@
 #   eku-ca.crt / eku-ca.der      a CA whose extendedKeyUsage is codeSigning alone: Windows must not trust it for TLS
 #   server.crt / server.key      RSA-2048, CN=localhost, SAN localhost / 127.0.0.1 / ::1
 #   server-ec.crt / .key         ECDSA P-256, the same names
+#   server-ec-pkcs8.key          server-ec.key as PKCS#8, the form OpenSSL 3 writes a new key in
 #   wronghost.crt / .key         RSA, CN and SAN wrong.example: a hostname check must fail
 #   cn-ip.crt / .key             RSA, CN=127.0.0.1 and no SAN at all: an IP address is named only by an IP SAN
 #   sni-other.crt / .key         RSA, SAN other.test: a second identity a server chooses by SNI
@@ -44,7 +45,7 @@ DIR="$ROOT/out/test-certs"
 OPENSSL=${OPENSSL:-openssl}
 
 # Bump GENERATION when the set of files changes, so an older out/test-certs is regenerated rather than used.
-GENERATION=7
+GENERATION=8
 KEY_PASSWORD='kama-tls test key pw'
 if [ "$(cat "$DIR/.generation" 2>/dev/null)" = "$GENERATION" ] && [ "${1:-}" != "--force" ]; then
     exit 0
@@ -176,6 +177,7 @@ if ! "$OPENSSL" rsa -aes256 -traditional -in client.key -out ../client-trad.key 
     ossl rsa -aes256 -in client.key -out ../client-trad.key -passout "pass:$KEY_PASSWORD"   # LibreSSL: traditional already
 fi
 grep -q 'Proc-Type: 4,ENCRYPTED' ../client-trad.key || { echo "gen-certs: client-trad.key is not a traditional encrypted PEM" >&2; exit 1; }
+ossl pkcs8 -topk8 -nocrypt -in server-ec.key -out ../server-ec-pkcs8.key
 ossl genrsa -out ../mismatch.key 2048
 ossl x509 -in client.crt -outform DER -out ../client.der
 ossl pkcs8 -topk8 -nocrypt -in client.key -outform DER -out ../client-key.der
