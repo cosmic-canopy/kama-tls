@@ -1,27 +1,47 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.2.0 is the published version (2026-12-27).
-1. **0.1.10 is skipped** (the maintainer, 2026-12-27). It was Mbed TLS 4.1.2 alone (SECURITY_AUDIT.md S-15), it was never
-   tagged or published, and 0.2.0 holds its changes. Where these documents say 0.1.10, they mean that build.
-   - A dependency on `^0.1.0` does not take 0.2.0, so each package that has one needs its range raised to get the fixes.
-   - `.github/workflows/mbedtls-watch.yml` watches for the next Mbed TLS release, daily at 06:23 UTC, from 2026-12-28.
-     Check that its first run passed. When a run of it fails, vendor that release before anything else here.
-2. **0.2.0**, on `main`, in four parts: T1 with T14 and S-17; T12, T11, S-5 and S-8's wildcard; S-7 and T3's
-   first step; T15 with S-13, S-6 and S-18. The CHANGELOG says what each changes for a user.
-   - **Every local leg is green on `b66934e`** (2026-12-27):
-     - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1359 and 0.9.1354);
-     - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both;
-     - the fuzz seeds and smoke run, and 30 minutes each of `fuzz_server` and `fuzz_client`, with no crash, leak or hang;
-     - by hand against OpenSSL 3.6.4, as client and as server: TLS 1.2 and 1.3, HelloRetryRequest for P-384 and P-521, client
-       certificates, RSA-PSS under TLS 1.2, and the refusals (CBC alone, finite-field and Brainpool groups, name
-       constraints, a CA for mail, a wrong name).
-   - An independent review of the branch found S-19, S-20 and two wrong comments. All are fixed.
-   - **CI on `5affcda`** (2026-12-27): Windows x86-64, Linux x86-64 and x509-limbo passed. macOS got no runner, as on
-     the run before it, so that run shows as failed too.
-   - **Published 2026-12-27**, tag `v0.2.0`, on kama 0.9.1331's release after its gate passed there and on 0.9.1073.
-3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
-4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K.
-5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+**Start here (2026-12-27).** 0.2.0 is published, and nothing is unfinished on `main`. The order of what comes next:
+
+1. **First, the Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28.
+   Check that its first run started and passed. When a run of it fails, vendor that release before anything else here.
+   On 2026-12-27 4.1.2 was the newest.
+2. **0.2.1: what an idle session holds** (T13's step 1), with S-1 and S-2. It is a patch release, since no answer the
+   API gives changes. TRIAGE T13 has the measurements and the steps, and SECURITY_AUDIT.md has S-1 and S-2.
+   - The code: `ktls_buffer_append`, `ktls_buffer_free` and `ktls_read` in `csrc/ktls.c`, and `pullIn`, `pushOut` and
+     `scratch` in `src/stream.kama`.
+   - In this order:
+     1. S-2 and S-1, in `ktls_buffer_append`: checked size arithmetic, and growth that wipes the block it leaves.
+        `ktls_buffer_append` is static, so S-2's test is a C program that `#include`s `csrc/ktls.c`, built with
+        `tools/build-c.sh`.
+     2. The ceiling test, failing first: the staging a session holds after a handshake, and after a full record each
+        way. Nothing reports that today, so it needs a way to ask.
+     3. The buffers: start at one whole record, free `in` and `out` between records before a wait, and hold `scratch`
+        only while bytes move.
+   - Measure a bulk transfer before and after. The release must not make it slower.
+   - The comment that explains `ktls_handshake`'s step loop sits above `ktls_may_sign`, which was put between them. Move
+     it back.
+   - It changes what a peer's bytes reach, so it needs every leg, with a 30-minute `fuzz.sh run` of `fuzz_server` and of
+     `fuzz_client`.
+3. **The audit's next tool**, the TCP server for tlsfuzzer (TRIAGE §5), and areas A to K.
+4. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+
+**0.2.0** (2026-12-27, tag `v0.2.0`, `495235a`) closed the audit's two High findings, T3 (by failing closed) and S-7. The
+CHANGELOG says what it changes for a user.
+- **0.1.10 was skipped** (the maintainer, 2026-12-27). It was Mbed TLS 4.1.2 alone (S-15), it was never tagged or
+  published, and 0.2.0 holds its changes. Where these documents say 0.1.10, they mean that build.
+- A dependency on `^0.1.0` does not take 0.2.0, so a package that has one needs its range raised to get the fixes.
+- **CI passed on the published commit**, all four jobs: Windows x86-64, Linux x86-64, macOS arm64 and x509-limbo.
+- **Every local leg passed on `b66934e`**, whose code is what was published:
+  - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1359 and 0.9.1354);
+  - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both;
+  - the fuzz seeds and smoke run, and 30 minutes each of `fuzz_server` and `fuzz_client`, with no crash, leak or hang;
+  - by hand against OpenSSL 3.6.4, as client and as server: TLS 1.2 and 1.3, HelloRetryRequest for P-384 and P-521, client
+    certificates, RSA-PSS under TLS 1.2, and the refusals (CBC alone, finite-field and Brainpool groups, name
+    constraints, a CA for mail, a wrong name).
+- The gate also passed on kama 0.9.1331's release before it was published.
+- An independent review of the code found S-19, S-20 and two wrong comments. All were fixed first.
+- **From the registry**, a new project on kama 0.9.1073 (macOS arm64) installed `^0.2.0`, built it, and finished a
+  verified TLS 1.3 handshake with registry.kama-lang.org.
 
 Where this is, 2026-10-24: `TlsConfig`, `TlsStream<S>` and `Certificate` are done and tested, debug and release, on
 macOS arm64, Linux aarch64 and x86-64, and Windows x86-64. Before 0.1.0 everything was exercised end to end against PostgreSQL 14–19, which added
@@ -38,6 +58,9 @@ configurations fixed (phase 6); 0.1.6 (2026-10-20), builds on kama 0.9.690 and l
 
 0.1.8 (2026-10-24) is TLS 1.3 session resumption (phase 9), built and gated on Windows. It also fixes a
 client read that could wait on the transport for bytes it held, against any server that sends TLS 1.3 tickets.
+
+0.1.9 (2026-12-05) raises the floor to kama 0.9.1073 for std's renamed `IoError` constructor and `core::env::env`, and
+fixes S-14. 0.2.0 (2026-12-27) is at the top of this page.
 
 **Triage, 2026-10-24: read [docs/TRIAGE.md](TRIAGE.md) before choosing the next work.** It covers what a
 production-grade package still needs, and the plan for a full security audit:
@@ -67,7 +90,7 @@ production-grade package still needs, and the plan for a full security audit:
     (`BEGIN PRIVATE KEY`, plain or encrypted) and accepts one from PKCS#1.
   - So the workaround stays. The claim is narrower than it read. Upstream's 1.2.0 has the same code.
 
-**Next** (the maintainer chose TRIAGE §6's order on 2026-10-25):
+**The order chosen on 2026-10-25** (TRIAGE §6), and what has been done of it. What comes next is at the top of this page:
 1. **The maintainer's decisions, done 2026-10-25.** They are recorded in TRIAGE §7 and under each finding:
    - T1: an allow-list that callers may only narrow;
    - T2 and T3: patches carried in the vendored Mbed TLS and offered upstream, with T3 failing closed first;

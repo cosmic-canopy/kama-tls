@@ -257,11 +257,20 @@ From the ROADMAP's "On the Mac, next":
   - So 10,000 idle connections cost a server 1.0 to 1.3 GB, and 0.5 to 0.8 GB of that is this package's own staging.
   - `in` and `out` start at 16 KiB, and a full record with its header and tag is larger. So the first one doubles the
     buffer, which then stays at 32 KiB until the session is freed.
-  - **Step 1, this package's staging.** It leaves about 47 KB.
+  - **Step 1, this package's staging.** It leaves about 47 KB over a non-blocking transport, and about 64 KB over a
+    blocking one. The blocking figure is from reading the code on 2026-12-27, not from a measurement.
     - Start each buffer at one whole record (`CHUNK`), so a full record does not double it.
     - Free both when a read finds nothing and is about to wait. Freeing on every drain would allocate once per record in
       a bulk transfer.
+      - `KTLS_WANT_READ` alone does not mean idle. Mbed TLS takes part of a record and asks for the rest, so a bulk
+        transfer answers it about once per read of the transport.
+      - Its `in_left` is 0 between records, which tells the two apart.
     - Hold `scratch` only while bytes are moving.
+      - Over a non-blocking transport it can go once the transport answers `WouldBlock`.
+      - Over a blocking one an idle session waits inside `inner.read(into:)`, which needs the buffer. So `scratch` stays,
+        and `in` and `out` are what can go.
+      - Reading straight into `in` would save a copy, but only a kama container can make a `View` (std's constructors
+        are private, 0.9.1073), so the transport cannot fill C's memory.
     - S-1 and S-2 change the same function (`ktls_buffer_append`), so the three are one piece of work.
   - **Step 2, Mbed TLS's record buffers**, most of what is left. OpenSSL's `SSL_MODE_RELEASE_BUFFERS` is the precedent.
     - `MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH` does not do it: it shrinks them only to a negotiated maximum fragment length.
@@ -627,9 +636,9 @@ upstream's, and are not a re-run of it.
 
 ## 6. Order of work
 
-The maintainer changed this order on 2026-12-26. 0.1.10 (Mbed TLS 4.1.2, SECURITY_AUDIT.md S-15) comes first and is
-ready to publish. Then comes 0.2.0 from step 4, and then the rest of step 3, which starts with the TCP server for
-tlsfuzzer.
+The maintainer changed this order on 2026-12-26, and 0.2.0 from step 4 went before the rest of step 3. It was published
+on 2026-12-27, with Mbed TLS 4.1.2 (SECURITY_AUDIT.md S-15). T13's step 1 is next, as 0.2.1. After it comes the rest of
+step 3, which starts with the TCP server for tlsfuzzer.
 
 1. **Housekeeping:** §2's items 1, 2 and 5. **Done 2026-10-25.**
 2. **The maintainer's decisions** in §7, before code that depends on them. **Done 2026-10-25.**
