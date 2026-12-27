@@ -349,6 +349,32 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Fix:** upstream's: queue `handshake_failure` there. Report it.
 - **State:** open upstream.
 
+#### S-17 · Medium · C · A client can make a server spend 350 ms of CPU on one handshake, by asking for ffdhe8192
+
+- **Evidence:** 2026-12-27, while building T1. The default groups are longer than TRIAGE T4 said. Mbed TLS's list
+  (`ssl_tls.c:2422-2463`) also has finite-field Diffie-Hellman from 2048 to 8192 bits, for TLS 1.3, and three Brainpool
+  curves, for TLS 1.2. ktls sets no list of its own, so all 13 are in its ClientHello and a server takes any of them.
+  - Measured on Apple silicon, a release build (`-O3`), with OpenSSL 3.6.4's `s_client` offering one group. The CPU time a
+    ktls server spends inside the handshake, with an RSA-2048 certificate, over four handshakes each:
+
+    | Group | CPU per handshake |
+    |---|---|
+    | X25519, P-256 | about 3 ms |
+    | ffdhe2048 | about 9 ms |
+    | ffdhe4096 | about 45 ms |
+    | ffdhe8192 | about 350 ms |
+
+- **What an attacker gains:** a malicious client chooses the group before it has proved anything. It need not do the
+  arithmetic itself, since any number in range is a valid share. So about three handshakes a second keep one core busy,
+  where X25519 needs over 300.
+- **Reach:** a ktls server that allows TLS 1.3, which is the default, in every version published. TLS 1.2 has no
+  finite-field groups here, so `versions(max: TlsVersion::Tls12)` avoids it, at the cost of TLS 1.3.
+- **Fix:** T1's list of groups: X25519, P-256, P-384, X448 and P-521, which callers may only narrow (the maintainer,
+  2026-12-27).
+- **Regression test:** `algorithms_test` reads the groups in a default ClientHello. A raw client that offers only
+  ffdhe8192 is refused.
+- **State:** open. Fixed by T1, in 0.2.0.
+
 ### Upstream issues to assess
 
 These are open Mbed TLS issues from 2026-08 that bear on how ktls uses Mbed TLS. Each becomes a finding, or "not a

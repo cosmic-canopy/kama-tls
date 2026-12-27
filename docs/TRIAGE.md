@@ -137,7 +137,8 @@ From the ROADMAP's "On the Mac, next":
     - The bar is a general-purpose library. Technically constrained sub-CAs are a category the CA/Browser Forum's
       Baseline Requirements recognise, and enterprise PKIs use them.
 - **T4. No post-quantum key exchange.** Neither TF-PSA-Crypto 1.1.1 nor Mbed TLS 4.1.1's TLS has ML-KEM.
-  - The default groups are X25519, P-256, P-384, X448 and P-521.
+  - The default groups are X25519, P-256, P-384, X448 and P-521. **Corrected 2026-12-27:** Mbed TLS's list also has three
+    Brainpool curves and finite-field groups up to 8192 bits, and ktls used it whole (SECURITY_AUDIT.md S-17).
   - X25519MLKEM768 became [RFC 10024](https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/), a Proposed
     Standard, in August 2026.
   - An Mbed TLS maintainer wrote on 2026-07-20 that ML-KEM (mlkem-native) is planned, with no date
