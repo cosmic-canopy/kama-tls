@@ -1,7 +1,8 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.1.9 is the published version. 0.1.10 waits to be published, and 0.2.0 is built.
-1. **0.1.10: Mbed TLS 4.1.2** (SECURITY_AUDIT.md S-15), on `main`.
+**Start here (2026-12-27).** 0.1.9 is the published version. 0.1.10 waits to be published, and 0.2.0 is on `main`.
+1. **0.1.10: Mbed TLS 4.1.2** (SECURITY_AUDIT.md S-15), at commit `a57297d`.
+   - **Publish it from a checkout of that commit.** `main` holds 0.2.0 now, and `kama publish` ships what is committed.
    - **CI on `a57297d`:** Windows x86-64, Linux x86-64 and x509-limbo passed. GitHub had no macOS runner for the fourth
      job and cancelled it, so the run shows as failed. "Re-run failed jobs" on the run's page starts it again. The same
      tests are green on a Mac with the same compiler.
@@ -11,11 +12,18 @@
      versions named here.
    - `.github/workflows/mbedtls-watch.yml` watches for the next Mbed TLS release, daily at 06:23 UTC, from 2026-12-28.
      Check that its first run passed. When a run of it fails, vendor that release before anything else here.
-2. **0.2.0**, on the branch `0.2.0`, in four parts: T1 with T14 and S-17; T12, T11, S-5 and S-8's wildcard; S-7 and T3's
+2. **0.2.0**, on `main`, in four parts: T1 with T14 and S-17; T12, T11, S-5 and S-8's wildcard; S-7 and T3's
    first step; T15 with S-13, S-6 and S-18. The CHANGELOG says what each changes for a user.
-@@LEGS@@
-   - **What is left:** Windows and Linux x86-64, which run only in CI. So push the branch and open a pull request, on the
-     maintainer's word. Merge it to `main` only after 0.1.10 is published, because `kama publish` ships what is committed.
+   - **Every local leg is green on `b66934e`** (2026-12-27):
+     - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1359 and 0.9.1354);
+     - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both;
+     - the fuzz seeds and smoke run, and long runs, whose results are in SECURITY_AUDIT.md;
+     - by hand against OpenSSL 3.6.4, as client and as server: TLS 1.2 and 1.3, HelloRetryRequest for P-384 and P-521, client
+       certificates, RSA-PSS under TLS 1.2, and the refusals (CBC alone, finite-field and Brainpool groups, name
+       constraints, a CA for mail, a wrong name).
+   - An independent review of the branch found S-19, S-20 and two wrong comments. All are fixed.
+   - **What is left:** CI's result on `main`. Windows and Linux x86-64 run nowhere else for this version. Publishing is the
+     maintainer's step.
 3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
 4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K.
 5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
