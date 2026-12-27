@@ -2,12 +2,10 @@
 // name constraints, which are refused until they can be enforced. Both roles, both versions, and at every depth, the
 // trust anchor included. tools/gen-certs.sh lists the CAs.
 import { tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion, tls::BADCERT_NAME_CONSTRAINTS,
+         tls::BADCERT_EXT_KEY_USAGE,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
          tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf };
 export { caLimitsTests };
-
-// MBEDTLS_X509_BADCERT_EXT_KEY_USAGE.
-comptime uint32 BADCERT_EXT_KEY_USAGE = 0x1000ui32;
 
 // The flags a certificate was refused with, by whichever side refused one: 0 for a completed handshake, all ones for
 // any other end.

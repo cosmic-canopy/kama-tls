@@ -30,6 +30,10 @@ working and what to do about it.
 ### Fixed
 - **A server could choose an identity that its clients refuse** (S-5): one with only IP addresses in its subjectAltName, by
   its common name.
+- **A certificate refused for its own key usage, extended key usage or curve now says so** (S-18). It is a
+  `TlsError::Certificate` with its flags, where it was a `TlsError::Handshake` with a general message.
+- **A certificate that does not parse says so in words** (S-6), where it said "UNKNOWN ERROR CODE (0062)".
+- The reasons for a rejection are never cut short, however many there are (S-13).
 
 ### Changed
 - **Only strong algorithms are negotiated**, from three fixed lists:
@@ -50,6 +54,9 @@ working and what to do about it.
 - **A host name with an underscore matches again** when the certificate lists it, as it did before 0.1.10.
 - **A trailing dot on a server name is taken off** (T12), so `db.example.com.` is `db.example.com` for SNI, for the name
   check and for resumption. It used to fail. A name that is then empty, or still ends in a dot, is refused with code -5.
+- **A wrong name reads "the server name is not among the certificate's names"**, where it read "the certificate Common Name
+  (CN) does not match with the expected CN". Code that searches `reasons` for the old words should test `flags` for
+  `BADCERT_NAME_MISMATCH` instead. Some other reasons lost their full stop.
 - **AES-GCM is offered first where the CPU runs AES in hardware.** It was always ChaCha20-Poly1305. Downloads from a
   server that follows its client's order are about 1.5 times as fast on Apple silicon.
 - **A TLS 1.2 server takes the client's first cipher suite** that it allows, as a TLS 1.3 server already did. It was the
@@ -57,7 +64,8 @@ working and what to do about it.
 
 ### Added
 - `TlsConfig.commonNameFallback(on:)`, described above.
-- `BADCERT_NAME_CONSTRAINTS`, the flag for a CA with name constraints.
+- A constant for every bit of `TlsError::Certificate`'s `flags`: `BADCERT_EXPIRED`, `BADCERT_NAME_MISMATCH`,
+  `BADCERT_NOT_TRUSTED` and 18 more, beside `BADCERT_NO_CRL` (T15). `BADCERT_NAME_CONSTRAINTS` is new with them.
 - `TlsConfig.cipherSuites(only:)`, `groups(only:)` and `signatureAlgorithms(only:)` narrow the lists, with the enums
   `CipherSuite`, `NamedGroup` and `SignatureScheme`.
   - A protocol version that the lists leave nothing for is not offered.

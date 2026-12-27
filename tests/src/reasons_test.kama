@@ -1,0 +1,172 @@
+// Why a certificate is rejected, as flags and in words. Every BADCERT_ and BADCRL_ constant that a certificate or a CRL
+// can set, against one that sets it and nothing else, and the text for each flag, for all of them, and for none that
+// anybody defined.
+import { std::collections::DynamicArray, std::collections::ConstView, std::fs::readFile, std::io::IoError,
+         tls::TlsConfig, tls::TlsError, tls::Verify, tls::Certificate, tls::errorText,
+         tls::BADCERT_EXPIRED, tls::BADCERT_FUTURE, tls::BADCERT_REVOKED, tls::BADCERT_NAME_MISMATCH, tls::BADCERT_NOT_TRUSTED,
+         tls::BADCERT_KEY_USAGE, tls::BADCERT_EXT_KEY_USAGE, tls::BADCERT_BAD_MD, tls::BADCERT_BAD_KEY, tls::BADCERT_NO_CRL,
+         tls::BADCERT_NAME_CONSTRAINTS, tls::BADCRL_NOT_TRUSTED, tls::BADCRL_EXPIRED, tls::BADCRL_FUTURE, tls::BADCRL_BAD_MD,
+         tls::BADCRL_BAD_KEY, tls::BADCERT_MISSING, tls::BADCERT_SKIP_VERIFY, tls::BADCERT_OTHER, tls::BADCERT_NS_CERT_TYPE,
+         tls::BADCERT_BAD_PK, tls::BADCRL_BAD_PK, tls::Revocation,
+         tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
+         tls_tests::drive, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf };
+export { reasonsTests };
+
+extern "ktls.h";
+extern fn usize ktls_verify_text(uint32 flags, UnsafePtr<uint8> buf, usize cap);
+extern fn string kama_string_from_raw(UnsafeConstPtr<uint8> src, isize start, isize len);
+
+// A client that trusts `ca`, with `crl` loaded when it names one, meets a server presenting `cert`.
+fn Outcome meet(const ref string ca, const ref string crl, bool complete, const ref string cert, const ref string host) {
+    Result<TlsConfig, TlsError> cm = clientConfig(mode: Verify::Full, caName: ca);
+    TlsConfig c = match (give cm) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "client config: ".concat(other: e.message())); };
+    if (crl.length() > 0) {
+        string path = certPath(name: crl);
+        if (codeOf(r: c.revocationFile(path: path)) != 0) { panic(msg: "load ".concat(other: crl)); }
+    }
+    if (complete && codeOf(r: c.revocation(mode: Revocation::Complete)) != 0) { panic(msg: "revocation"); }
+    Result<TlsConfig, TlsError> sm = serverConfig(certName: cert.concat(other: ".crt"), keyName: cert.concat(other: ".key"));
+    TlsConfig s = match (give sm) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "server config: ".concat(other: e.message())); };
+    Result<Session, TlsError> made = connect(client: c, server: s, name: host);
+    Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<Session>(msg: "session: ".concat(other: e.message())); };
+    return p.handshake();
+}
+
+// A server that trusts the CA and requires a certificate meets a client presenting `cert`. A ktls server will not serve a
+// certificate it may not use, so a client is what can send one.
+fn Outcome meetClient(const ref string cert) {
+    string ca = "ca.crt"; string host = "localhost"; string nopw = "";
+    Result<TlsConfig, TlsError> cm = clientConfig(mode: Verify::Full, caName: ca);
+    TlsConfig c = match (give cm) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "client config: ".concat(other: e.message())); };
+    string crt = certPath(name: cert.concat(other: ".crt")); string key = certPath(name: cert.concat(other: ".key"));
+    if (codeOf(r: c.identityFiles(certificate: crt, key: key, password: nopw)) != 0) { panic(msg: "client identity"); }
+    Result<TlsConfig, TlsError> sm = serverConfig(certName: "server.crt", keyName: "server.key");
+    TlsConfig s = match (give sm) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "server config: ".concat(other: e.message())); };
+    string roots = certPath(name: ca);
+    if (codeOf(r: s.trustFile(path: roots)) != 0 || codeOf(r: s.verify(mode: Verify::Chain)) != 0) { panic(msg: "server trust"); }
+    Result<Session, TlsError> made = connect(client: c, server: s, name: host);
+    Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<Session>(msg: "session: ".concat(other: e.message())); };
+    return p.handshake();
+}
+
+// The certificate is refused with exactly `want`, in the words `words`.
+fn int32 refused(const ref Outcome o, uint32 want, const ref string words, const ref string what) {
+    bool right = match (o) {
+        case ClientFailed(error: e): rejects(e: e, want: want, words: words);
+        case ServerFailed(error: e): rejects(e: e, want: want, words: words);
+        case _: false;
+    };
+    return check(ok: right, what: "reasons: ".concat(other: what).concat(other: " (").concat(other: describe(o: o)).concat(other: ")"));
+}
+
+fn bool rejects(const ref TlsError e, uint32 want, const ref string words) {
+    return match (e) { case Certificate(flags: f, reasons: r): f == want && r.equals(other: words); case _: false; };
+}
+
+fn int32 flagTests() {
+    int32 f = 0;
+    string ca = "ca.crt"; string none = ""; string host = "localhost"; string ip = "127.0.0.1";
+    f = f + refused(o: meet(ca: ca, crl: none, complete: false, cert: "expired", host: host), want: BADCERT_EXPIRED,
+                    words: "the certificate validity has expired", what: "BADCERT_EXPIRED");
+    f = f + refused(o: meet(ca: ca, crl: none, complete: false, cert: "future", host: host), want: BADCERT_FUTURE,
+                    words: "the certificate validity starts in the future", what: "BADCERT_FUTURE");
+    f = f + refused(o: meet(ca: ca, crl: "revoked.crl", complete: false, cert: "revoked", host: host), want: BADCERT_REVOKED,
+                    words: "the certificate has been revoked (is on a CRL)", what: "BADCERT_REVOKED");
+    f = f + refused(o: meet(ca: ca, crl: none, complete: false, cert: "wronghost", host: host), want: BADCERT_NAME_MISMATCH,
+                    words: "the server name is not among the certificate's names", what: "BADCERT_NAME_MISMATCH for a host name");
+    f = f + refused(o: meet(ca: ca, crl: none, complete: false, cert: "wronghost", host: ip), want: BADCERT_NAME_MISMATCH,
+                    words: "the server name is not among the certificate's names", what: "BADCERT_NAME_MISMATCH for an IP address");
+    f = f + refused(o: meet(ca: "other-ca.crt", crl: none, complete: false, cert: "server", host: host), want: BADCERT_NOT_TRUSTED,
+                    words: "the certificate is not correctly signed by the trusted CA", what: "BADCERT_NOT_TRUSTED");
+    f = f + refused(o: meetClient(cert: "client-usage"), want: BADCERT_KEY_USAGE,
+                    words: "usage does not match the keyUsage extension", what: "BADCERT_KEY_USAGE");
+    f = f + refused(o: meetClient(cert: "server"), want: BADCERT_EXT_KEY_USAGE,
+                    words: "usage does not match the extendedKeyUsage extension", what: "BADCERT_EXT_KEY_USAGE for the certificate's own");
+    f = f + refused(o: meet(ca: ca, crl: none, complete: false, cert: "via-ica-email-server", host: host), want: BADCERT_EXT_KEY_USAGE,
+                    words: "usage does not match the extendedKeyUsage extension", what: "BADCERT_EXT_KEY_USAGE for a CA's");
+    f = f + refused(o: meet(ca: ca, crl: none, complete: false, cert: "server-sha1", host: host), want: BADCERT_BAD_MD,
+                    words: "the certificate is signed with an unacceptable hash", what: "BADCERT_BAD_MD");
+    f = f + refused(o: meet(ca: "small-ca.crt", crl: none, complete: false, cert: "small", host: host), want: BADCERT_BAD_KEY,
+                    words: "the certificate is signed with an unacceptable key (eg bad curve, RSA too short)", what: "BADCERT_BAD_KEY");
+    f = f + refused(o: meet(ca: ca, crl: none, complete: true, cert: "server", host: host), want: BADCERT_NO_CRL,
+                    words: "no CRL from the certificate's issuer was loaded", what: "BADCERT_NO_CRL");
+    f = f + refused(o: meet(ca: ca, crl: none, complete: false, cert: "via-ica-nc-server", host: host), want: BADCERT_NAME_CONSTRAINTS,
+                    words: "a CA certificate has name constraints, which are not supported yet", what: "BADCERT_NAME_CONSTRAINTS");
+
+    f = f + refused(o: meet(ca: ca, crl: "forged.crl", complete: false, cert: "server", host: host), want: BADCRL_NOT_TRUSTED,
+                    words: "the CRL is not correctly signed by the trusted CA", what: "BADCRL_NOT_TRUSTED");
+    f = f + refused(o: meet(ca: ca, crl: "expired.crl", complete: false, cert: "server", host: host), want: BADCRL_EXPIRED,
+                    words: "the CRL is expired", what: "BADCRL_EXPIRED");
+    f = f + refused(o: meet(ca: ca, crl: "future.crl", complete: false, cert: "server", host: host), want: BADCRL_FUTURE,
+                    words: "the CRL is from the future", what: "BADCRL_FUTURE");
+    f = f + refused(o: meet(ca: ca, crl: "sha1.crl", complete: false, cert: "server", host: host), want: BADCRL_BAD_MD,
+                    words: "the CRL is signed with an unacceptable hash", what: "BADCRL_BAD_MD");
+    return f;
+}
+
+// `flags` in words, asked for as `TlsStream` asks: its length first.
+unsafe fn string said(uint32 flags) {
+    isize n = cast<isize>(ktls_verify_text(flags: flags, buf: null, cap: 0));
+    DynamicArray<uint8> b = DynamicArray.empty();
+    isize i = 0;
+    while (i < n) { b.add(item: 0ui8); i = i + 1; }
+    isize again = cast<isize>(ktls_verify_text(flags: flags, buf: b.dataPtrMut(), cap: cast<usize>(n)));
+    if (again != n) { panic(msg: "the length changed: ${n}, ${again}"); }
+    return kama_string_from_raw(src: b.view().dataPtr(), start: 0, len: n);
+}
+
+fn isize reasonsIn(const ref string text) {
+    isize n = 1;
+    isize i = 0;
+    while (i < text.length()) { if (text[i] == 59ui8) { n = n + 1; } i = i + 1; }
+    return n;
+}
+
+unsafe fn int32 textTests() {
+    int32 f = 0;
+    uint32 all = BADCERT_EXPIRED | BADCERT_FUTURE | BADCERT_REVOKED | BADCERT_NAME_MISMATCH | BADCERT_NOT_TRUSTED | BADCERT_KEY_USAGE
+                 | BADCERT_EXT_KEY_USAGE | BADCERT_BAD_MD | BADCERT_BAD_KEY | BADCERT_NO_CRL | BADCERT_NAME_CONSTRAINTS
+                 | BADCRL_NOT_TRUSTED | BADCRL_EXPIRED | BADCRL_FUTURE | BADCRL_BAD_MD | BADCRL_BAD_KEY | BADCERT_MISSING
+                 | BADCERT_SKIP_VERIFY | BADCERT_OTHER | BADCERT_NS_CERT_TYPE | BADCERT_BAD_PK | BADCRL_BAD_PK;
+    f = f + check(ok: all == 0x030FFFFFui32, what: "reasons: the constants are 22 flags (${all})");
+    string every = said(flags: all);
+    isize n = reasonsIn(text: every);
+    f = f + check(ok: n == 22 && every.startsWith(prefix: "the certificate validity has expired; ")
+                      && every.endsWith(suffix: "; a CA certificate has name constraints, which are not supported yet"),
+                  what: "reasons: all of them at once are said in full (${n}: ".concat(other: every).concat(other: ")"));
+    f = f + check(ok: !every.contains(substring: "nknown") && !every.contains(substring: "Common Name"), what: "reasons: each in words of its own");
+    string odd = said(flags: BADCERT_EXPIRED | 0x40000000ui32);
+    f = f + check(ok: odd.equals(other: "the certificate validity has expired; a check without a name failed (flags 0x40000000)"),
+                  what: "reasons: a flag nobody defines does not hide the others (".concat(other: odd).concat(other: ")"));
+    string fatal = said(flags: 0xFFFFFFFFui32);
+    f = f + check(ok: fatal.equals(other: "the certificate chain could not be checked: it is too long, or the check itself failed"),
+                  what: "reasons: every bit at once is a check that failed itself (".concat(other: fatal).concat(other: ")"));
+    f = f + check(ok: said(flags: 0ui32).length() == 0, what: "reasons: no flag says nothing");
+    return f;
+}
+
+// A certificate that does not parse says so in words (S-6).
+fn int32 parseTests() {
+    int32 f = 0;
+    string want = "a critical extension that is not supported (such as name constraints)";
+    Result<DynamicArray<uint8>, IoError> read = readFile(path: certPath(name: "ica-nc-critical.crt"));
+    DynamicArray<uint8> pem = match (give read) { case Ok(value: b): give b; case Err(error: e): { return check(ok: false, what: "reasons: read the fixture"); } };
+    Result<Certificate, TlsError> parsed = Certificate.parse(bytes: pem.view());
+    string why = match (give parsed) { case Ok(value: x): "it parsed"; case Err(error: e): e.message(); };
+    f = f + check(ok: why.contains(substring: want), what: "reasons: a critical extension Mbed TLS does not know (".concat(other: why).concat(other: ")"));
+    int32 code = -0x68;
+    while (code <= -0x60) {
+        string words = errorText(code: code);
+        f = f + check(ok: words.startsWith(prefix: "the data is malformed"), what: "reasons: ASN.1 code ${code} (".concat(other: words).concat(other: ")"));
+        code = code + 2;
+    }
+    return f;
+}
+
+unsafe fn int32 reasonsTests() {
+    int32 f = 0;
+    f = f + flagTests();
+    f = f + textTests();
+    f = f + parseTests();
+    return f;
+}

@@ -5,7 +5,7 @@ import { core::println, std::io::IoError, std::io::IoErrorKind, std::io::writeAl
          std::encoding::base64::decode as b64decode, std::encoding::base64::DecodeError,
          std::digest::sha256::sha256,
          tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress,
-         tls_tests::check, tls_tests::fail, tls_tests::BADCERT_CN_MISMATCH, tls_tests::PipeEnd, tls_tests::certPath, tls_tests::serverConfig,
+         tls_tests::check, tls_tests::fail, tls::BADCERT_NAME_MISMATCH, tls_tests::PipeEnd, tls_tests::certPath, tls_tests::serverConfig,
          tls_tests::clientConfig, tls_tests::connect, tls_tests::drive, tls_tests::completed,
          tls_tests::describe, tls_tests::carries, tls_tests::Session, tls_tests::Outcome };
 export { streamTests, pemBody, sameBytes };
@@ -240,7 +240,7 @@ fn int32 failureTests() {
     f = f + check(ok: failed, what: "failure: a write whose handshake rejects the certificate answers Other");
     Optional<TlsError> rejected = pair.c().tlsError();
     bool named = match (give rejected) {
-        case Some(value: e): match (e) { case Certificate(flags: fl, reasons: r): (fl & BADCERT_CN_MISMATCH) == BADCERT_CN_MISMATCH; case _: false; };
+        case Some(value: e): match (e) { case Certificate(flags: fl, reasons: r): (fl & BADCERT_NAME_MISMATCH) == BADCERT_NAME_MISMATCH; case _: false; };
         case None: false;
     };
     f = f + check(ok: named, what: "failure: tlsError() names the certificate a write's handshake rejected");

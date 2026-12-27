@@ -41,7 +41,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | H. Configuration and build | not started | T6 (KTLS-4). |
 | I. Supply chain | not started | T10. The patch mechanism for T2 and T3. A daily job watches for a new Mbed TLS (S-15). |
 | J. Platform specifics | not started | |
-| K. The API and its docs | not started | T8's footguns, T9, S-6. |
+| K. The API and its docs | not started | T8's footguns, T9. S-6, S-13 and S-18 (fixed). |
 
 ## Findings
 
@@ -65,7 +65,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 | T4 | Info | C | No post-quantum key exchange. | Upstream, with a deadline. | decided |
 | T5 | Info | — | No OCSP stapling, certificate compression, ECH, EdDSA certificates or post-handshake auth. | Known differences. | decided |
 | T14 | Info | C | ChaCha20 is offered first even where AES runs in hardware. | T1's list takes its order from the CPU. A server follows its client's order under TLS 1.2 too. | fixed in 0.2.0 |
-| T15 | Info | K | A certificate's failures have no exported names, and a wrong name is described as a CN mismatch. | Exported constants, and ktls's own words, with S-13. | decided (0.2.0) |
+| T15 | Info | K | A certificate's failures have no exported names, and a wrong name is described as a CN mismatch. | Exported constants, and ktls's own words, with S-13. | fixed in 0.2.0 |
 | T8 | Info | G, K | 46 of 53 public methods are `unsafe fn`. That is not an API question, since kama's `unsafe` marks the body. | Shrink the trusted region in area G. | decided |
 
 **T3 and x509-limbo (2026-10-26).**
@@ -167,7 +167,8 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   not know cannot be told from a malformed one.
 - **Fix:** words in `ktls_known_text` for the ASN.1 codes.
 - **Regression test:** a `words_test` case for -0x62.
-- **State:** open.
+- **State:** fixed in 0.2.0. `Certificate.parse` and a handshake now say that the data is malformed, or that a certificate has
+  a critical extension that is not supported. The two share one code in Mbed TLS, so the words name both.
 
 #### S-7 · High · B · An intermediate's extended key usage is not checked
 
@@ -289,7 +290,8 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - real verification sets only defined bits;
   - a fatal error takes the `Handshake` path.
 - **Fix:** render each flag on its own, and ask for the size before copying, as every other answer does. With area K.
-- **State:** open.
+- **State:** fixed in 0.2.0. `ktls_verify_text` says each flag on its own and answers the whole length, and `explain` asks
+  for that length first. A flag nobody defines, and `0xFFFFFFFF`, have words of their own (`reasons_test`).
 
 #### S-14 · Low · A · `errorText(code:)` negates `INT32_MIN` in C
 
@@ -394,6 +396,22 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   ffdhe8192 is refused.
   - By hand, 2026-12-27, on the fix: `s_client -groups ffdhe8192` is refused after 0.03 ms of the server's CPU, and
     `-groups ffdhe2048:P-521` completes on P-521 through a HelloRetryRequest.
+- **State:** fixed in 0.2.0.
+
+#### S-18 · Info · K · A certificate refused for its own usage or curve does not say why
+
+- **Evidence:** 2026-12-27, while testing T15's constants. A client certificate whose keyUsage is keyAgreement alone, at a
+  ktls server that requires one, is refused with "TLS handshake failed: SSL - Processing of the Certificate handshake
+  message failed". It is a `TlsError::Handshake`, not a `TlsError::Certificate`, and has no flags.
+  - Mbed TLS checks the peer's own certificate for keyUsage, extendedKeyUsage and, under TLS 1.2, the curve of its key
+    after it has verified the chain. If only one of those fails, it answers `MBEDTLS_ERR_SSL_BAD_CERTIFICATE`, with the
+    flags set (`ssl_tls.c:8940-8979`).
+  - `TlsStream.explain` read the flags only for `MBEDTLS_ERR_X509_CERT_VERIFY_FAILED`.
+- **Reach:** diagnosis only. The certificate is refused either way.
+- **Fix:** `explain` reads the flags for both codes. A certificate that does not decode has the same code and no flags, and
+  stays a `Handshake` error.
+- **Regression test:** `reasons_test`: a client certificate with the wrong keyUsage, one with the wrong
+  extendedKeyUsage, and a P-256 certificate under TLS 1.2 with X25519 alone.
 - **State:** fixed in 0.2.0.
 
 ### Upstream issues to assess

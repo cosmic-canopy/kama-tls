@@ -96,8 +96,9 @@ config.cipherSuites(only: suites.view());        // and groups(only:), signature
 - Under TLS 1.2, `groups` also limits the curve of the peer's certificate key, so keep P-256 for an ECDSA certificate on it.
 - `signatureAlgorithms` covers the handshake. A certificate's own signature must use SHA-256 or better.
 
-A failed handshake says why as data: `TlsError::Certificate(flags, reasons)` names every check the peer's
-certificate failed ("The certificate validity has expired", "The certificate Common Name (CN) does not match…").
+A failed handshake says why as data. `TlsError::Certificate(flags, reasons)` names every check the peer's certificate
+failed: `reasons` in words ("the certificate validity has expired; the server name is not among the certificate's names"),
+and `flags` as bits with a constant each (`BADCERT_EXPIRED`, `BADCERT_NAME_MISMATCH`, …).
 A read or write that fails in the TLS engine rather than the transport answers an `Other` `IoError`, and
 `tlsError()` says why as a `TlsError`: a certificate rejected by a handshake that a read ran, an alert, or a
 record that did not authenticate (`TlsError::Session`). A peer that vanishes without a close_notify reads as an

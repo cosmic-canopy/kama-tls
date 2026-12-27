@@ -5,14 +5,9 @@ import { core::println, core::env::env, std::io::IoError, std::io::writeAll, std
          std::collections::FixedArray, std::collections::ConstView, std::fs::readText, std::encoding::base64::decode as b64decode,
          std::encoding::base64::DecodeError, std::digest::sha256::sha256,
          tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress,
+         tls::BADCERT_EXPIRED, tls::BADCERT_NAME_MISMATCH, tls::BADCERT_NOT_TRUSTED,
          tls_tests::check, tls_tests::fail, tls_tests::PipeEnd, tls_tests::pipePair };
-export { handshakeTests, certPath, serverConfig, clientConfig, connect, drive, completed, describe, carries, Session, Outcome,
-         BADCERT_CN_MISMATCH };
-
-// MBEDTLS_X509_BADCERT_* bits a rejection is expected to carry.
-comptime uint32 BADCERT_EXPIRED = 1ui32;
-comptime uint32 BADCERT_CN_MISMATCH = 4ui32;
-comptime uint32 BADCERT_NOT_TRUSTED = 8ui32;
+export { handshakeTests, certPath, serverConfig, clientConfig, connect, drive, completed, describe, carries, Session, Outcome };
 
 type enum Outcome { Both, ClientFailed(TlsError error), ServerFailed(TlsError error), Stalled }
 
@@ -166,7 +161,7 @@ fn int32 verificationTests() {
 
     string wrongCrt = "wronghost.crt"; string wrongKey = "wronghost.key";
     Outcome o4 = attempt(mode: Verify::Full, ca: ca, certName: wrongCrt, keyName: wrongKey, name: localhost);
-    f = f + check(ok: rejectedWith(o: o4, want: BADCERT_CN_MISMATCH), what: "verify: Full rejects a certificate for another name (".concat(other: describe(o: o4)).concat(other: ")"));
+    f = f + check(ok: rejectedWith(o: o4, want: BADCERT_NAME_MISMATCH), what: "verify: Full rejects a certificate for another name (".concat(other: describe(o: o4)).concat(other: ")"));
     Outcome o5 = attempt(mode: Verify::Chain, ca: ca, certName: wrongCrt, keyName: wrongKey, name: localhost);
     f = f + check(ok: completed(o: o5), what: "verify: Chain accepts another name that chains to the CA (".concat(other: describe(o: o5)).concat(other: ")"));
     Outcome o6 = attempt(mode: Verify::Full, ca: other, certName: srvCrt, keyName: srvKey, name: localhost);
@@ -191,10 +186,10 @@ fn int32 verificationTests() {
     Outcome o12 = attempt(mode: Verify::Full, ca: ca, certName: srvCrt, keyName: srvKey, name: loopback6);
     f = f + check(ok: completed(o: o12), what: "verify: Full by IPv6 address against an IP SAN (".concat(other: describe(o: o12)).concat(other: ")"));
     Outcome o13 = attempt(mode: Verify::Full, ca: ca, certName: wrongCrt, keyName: wrongKey, name: loopback);
-    f = f + check(ok: rejectedWith(o: o13, want: BADCERT_CN_MISMATCH), what: "verify: Full by IP address rejects a certificate without that IP (".concat(other: describe(o: o13)).concat(other: ")"));
+    f = f + check(ok: rejectedWith(o: o13, want: BADCERT_NAME_MISMATCH), what: "verify: Full by IP address rejects a certificate without that IP (".concat(other: describe(o: o13)).concat(other: ")"));
     string cnIpCrt = "cn-ip.crt"; string cnIpKey = "cn-ip.key";
     Outcome o14 = attempt(mode: Verify::Full, ca: ca, certName: cnIpCrt, keyName: cnIpKey, name: loopback);
-    f = f + check(ok: rejectedWith(o: o14, want: BADCERT_CN_MISMATCH), what: "verify: Full by IP address takes an IP SAN, never the common name (".concat(other: describe(o: o14)).concat(other: ")"));
+    f = f + check(ok: rejectedWith(o: o14, want: BADCERT_NAME_MISMATCH), what: "verify: Full by IP address takes an IP SAN, never the common name (".concat(other: describe(o: o14)).concat(other: ")"));
     Outcome o15 = attempt(mode: Verify::Chain, ca: ca, certName: wrongCrt, keyName: wrongKey, name: loopback);
     f = f + check(ok: completed(o: o15), what: "verify: Chain by IP address accepts another name that chains (".concat(other: describe(o: o15)).concat(other: ")"));
     Outcome o16 = attempt(mode: Verify::Chain, ca: other, certName: srvCrt, keyName: srvKey, name: loopback);

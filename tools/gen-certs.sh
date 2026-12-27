@@ -22,6 +22,8 @@
 #   wild-tld.crt / .key          RSA, SAN *.test: a wildcard directly under a top-level name, which covers nothing
 #   underscore.crt / .key        RSA, SAN foo_bar.wild.test: a name outside RFC 1123, which DNS allows
 #   expired.crt / .key           RSA, localhost, valid 2020-01-01 to 2021-01-01: must fail as expired
+#   future.crt / .key            RSA, localhost, valid from 2090: must fail as not yet valid
+#   client-usage.crt / .key      RSA, CN=tls-client, whose keyUsage is keyAgreement alone: it may not sign a handshake
 #   client.crt / client.key      RSA, CN=tls-client, clientAuth: for servers that require a client cert
 #   client-pkcs8.key             client.key encrypted as PKCS#8 (PBES2, AES-256-CBC, HMAC-SHA256)
 #   client-trad.key              client.key encrypted as a traditional PEM (AES-256-CBC); both use KEY_PASSWORD
@@ -34,6 +36,9 @@
 #                                OpenSSL's hashed-directory lookup names it
 #   empty.crl                    the CA's CRL before the revocation: lists nothing
 #   other-ca.crl                 an empty CRL from the untrusted CA, so a CRL set can lack the trusted CA's
+#   expired.crl, future.crl, sha1.crl   CRLs of the CA's whose nextUpdate is past, whose lastUpdate is 2090, signed with SHA-1
+#   forged.crl                   a CRL in the CA's name, signed with another key
+#   small-ca.crt                 a CA with an RSA-1024 key; small.crt / .key is its localhost leaf
 #   ica-*.crt                    intermediate CAs under ca.crt, each with limits on what it may issue:
 #     ica-plain                    none
 #     ica-tls                      extendedKeyUsage serverAuth and clientAuth
@@ -58,7 +63,7 @@ DIR="$ROOT/out/test-certs"
 OPENSSL=${OPENSSL:-openssl}
 
 # Bump GENERATION when the set of files changes, so an older out/test-certs is regenerated rather than used.
-GENERATION=10
+GENERATION=12
 KEY_PASSWORD='kama-tls test key pw'
 if [ "$(cat "$DIR/.generation" 2>/dev/null)" = "$GENERATION" ] && [ "${1:-}" != "--force" ]; then
     exit 0
@@ -138,6 +143,10 @@ basicConstraints = CA:FALSE
 keyUsage = critical, digitalSignature, keyEncipherment
 extendedKeyUsage = serverAuth
 subjectAltName = DNS:foo_bar.wild.test
+[client_usage]
+basicConstraints = CA:FALSE
+keyUsage = critical, keyAgreement
+extendedKeyUsage = clientAuth
 [nosan]
 basicConstraints = CA:FALSE
 keyUsage = critical, digitalSignature, keyEncipherment
@@ -191,6 +200,8 @@ leaf ip-san     ip-san.test   ip_san    rsa
 leaf wild-tld   wild-tld      wild_tld  rsa
 leaf underscore underscore    underscore rsa
 leaf expired    localhost     server    rsa 20200101000000Z 20210101000000Z
+leaf future     localhost     server    rsa 20900101000000Z 20910101000000Z
+leaf client-usage tls-client  client_usage rsa
 leaf client     tls-client    client    rsa
 
 # Leaves signed with other hashes, and the end-point hash RFC 5929 assigns each: SHA-1 (like MD5) becomes SHA-256,
@@ -225,6 +236,22 @@ sed -e 's/^database = index.txt/database = other-index.txt/' -e 's/^certificate 
     -e 's/^private_key = ca.key/private_key = other-ca.key/' ca.cnf > other-ca-sign.cnf
 touch other-index.txt
 ossl ca -batch -config other-ca-sign.cnf -gencrl -crldays 3650 -out ../other-ca.crl
+
+# CRLs that must not be believed.
+ossl ca -batch -config ca.cnf -gencrl -crl_lastupdate 20200101000000Z -crl_nextupdate 20210101000000Z -out ../expired.crl
+ossl ca -batch -config ca.cnf -gencrl -crl_lastupdate 20900101000000Z -crl_nextupdate 20910101000000Z -out ../future.crl
+ossl ca -batch -config ca.cnf -gencrl -crldays 3650 -md sha1 -out ../sha1.crl
+# The same name as ca.crt and another key.
+ossl req -new -x509 -days 3650 -nodes -newkey rsa:2048 -keyout forged-ca.key -out forged-ca.crt -config ca.cnf -extensions v3_ca
+sed -e 's/^database = index.txt/database = forged-index.txt/' -e 's/^certificate = ca.crt/certificate = forged-ca.crt/' \
+    -e 's/^private_key = ca.key/private_key = forged-ca.key/' ca.cnf > forged-ca-sign.cnf
+touch forged-index.txt
+ossl ca -batch -config forged-ca-sign.cnf -gencrl -crldays 3650 -out ../forged.crl
+sed 's/kama-tls test CA/kama-tls SMALL CA/' ca.cnf > small-ca.cnf
+ossl req -new -x509 -days 3650 -nodes -newkey rsa:1024 -keyout small-ca.key -out small-ca.crt -config small-ca.cnf -extensions v3_ca
+ossl x509 -req -in server.csr -CA small-ca.crt -CAkey small-ca.key -set_serial 0x4001 -days 825 -sha256 -extfile ca.cnf \
+    -extensions server -out ../small.crt
+cp server.key ../small.key
 
 # ica <name> <extendedKeyUsage or -> <nameConstraints or -> [issuer]: an intermediate CA, and a leaf of each kind from it.
 ica() {
@@ -261,7 +288,7 @@ ica ica-nc          -                      'excluded;DNS:localhost'
 ica ica-nc-critical -                      'critical,excluded;DNS:localhost'
 ica ica-under-email -                      -                                 ica-email
 
-cp ca.crt other-ca.crt eku-ca.crt ..
+cp ca.crt other-ca.crt eku-ca.crt small-ca.crt ..
 mkdir -p ../ünïcode
 cp ca.crt ../client.crt ../client.key ../revoked.crl ../ünïcode/
 cd .. && rm -rf work

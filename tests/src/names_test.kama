@@ -5,7 +5,7 @@ import { std::collections::DynamicArray,
          tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion,
          tls_tests::check, tls_tests::fail, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect, tls_tests::drive,
          tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf,
-         tls_tests::BADCERT_CN_MISMATCH, tls_tests::withTickets, tls_tests::mustSession, tls_tests::resume, tls_tests::isResumed,
+         tls::BADCERT_NAME_MISMATCH, tls_tests::withTickets, tls_tests::mustSession, tls_tests::resume, tls_tests::isResumed,
          tls_tests::told, tls_tests::Resume };
 export { namesTests };
 
@@ -28,7 +28,7 @@ fn int32 named(const ref TlsConfig c, const ref string cert, const ref string na
     Outcome o = p.handshake();
     bool right = match (o) {
         case Both: want;
-        case ClientFailed(error: e): match (e) { case Certificate(flags: g, reasons: r): !want && g == BADCERT_CN_MISMATCH; case _: false; };
+        case ClientFailed(error: e): match (e) { case Certificate(flags: g, reasons: r): !want && g == BADCERT_NAME_MISMATCH; case _: false; };
         case _: false;
     };
     return check(ok: right, what: what.concat(other: " (").concat(other: describe(o: o)).concat(other: ")"));

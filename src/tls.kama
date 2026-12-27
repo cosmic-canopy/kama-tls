@@ -1,5 +1,5 @@
 import { std::io::IoError, std::collections::FixedArray };
-export { TlsError, TlsVersion, Verify, Revocation, Progress, ready, version, errorText, BADCERT_NO_CRL, BADCERT_NAME_CONSTRAINTS };
+export { TlsError, TlsVersion, Verify, Revocation, Progress, ready, version, errorText };
 
 // @kama/tls — TLS for kama: Mbed TLS 4.1 LTS, vendored and bound. Nothing cryptographic is written here; the
 // handshake, the record layer and X.509 are Mbed TLS's. This package adds the kama shape around them:
@@ -33,8 +33,9 @@ type enum TlsError implements Error, Sendable {
     CryptoInit(int32 status),
     // A configuration step failed: a file that does not parse, a key that does not match, a bad argument.
     Config(int32 code, string detail),
-    // The peer's certificate did not verify. `flags` are Mbed TLS's MBEDTLS_X509_BADCERT_* bits; `reasons`
-    // says which in words ("The certificate validity has expired; …").
+    // The peer's certificate did not verify. `flags` has a bit for each check it failed, the BADCERT_ and BADCRL_
+    // constants of this module: test one with `(flags & BADCERT_EXPIRED) != 0ui32`. `reasons` says the same in words
+    // ("the certificate validity has expired; the server name is not among the certificate's names").
     Certificate(uint32 flags, string reasons),
     // The handshake failed for any other reason: no common version or cipher, a malformed message.
     Handshake(int32 code, string detail),
@@ -124,11 +125,6 @@ type enum Verify { None, Chain, Full }
 //             one that has none fails verification with `BADCERT_NO_CRL` (OpenSSL's CRL_CHECK_ALL, which libpq
 //             sets as soon as it loads a CRL).
 type enum Revocation { Listed, Complete }
-
-// The verification flag this package adds beside Mbed TLS's MBEDTLS_X509_BADCERT_* bits in
-// `TlsError::Certificate`: no CRL from the certificate's issuer was loaded, under `Revocation::Complete`.
-comptime uint32 BADCERT_NO_CRL = 16777216ui32;   // 0x01000000, KTLS_BADCERT_NO_CRL
-comptime uint32 BADCERT_NAME_CONSTRAINTS = 33554432ui32;   // 0x02000000, KTLS_BADCERT_NAME_CONSTRAINTS
 
 // Where a non-blocking handshake stands. `WantRead`/`WantWrite`: wait until the transport is readable /
 // writable, then call `handshake()` again.

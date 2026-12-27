@@ -99,6 +99,10 @@ maintainer's word.
 - **Mbed TLS checks a CA's extendedKeyUsage nowhere, and skips a nameConstraints that is not critical.** So
   `ktls_ca_limits` checks both, on every certificate above the leaf, the trust anchor included (S-7, T3). The rest of the
   chain is Mbed TLS's to verify. When T3's patch enforces name constraints, `ktls_name_constrained` goes.
+- **Each verification flag has a constant in `src/reasons.kama`, a `_Static_assert` in `ktls.c` and a case in
+  `reasons_test`.** A new flag of ktls's own needs words in `ktls_reason` too, and must stay clear of
+  `KTLS_MBEDTLS_FLAGS`. A certificate that fails only its own usage or curve check comes back as
+  `MBEDTLS_ERR_SSL_BAD_CERTIFICATE`, so `explain` reads the flags for that code as well (S-18).
 - **A client's server name is read once, by `ktls_server_name`**, which takes off one trailing dot. SNI, the name check, the
   test for an IP literal and a ticket's binding all use that copy (`ktls_session.name`).
 - **Mbed TLS gets a name only to send as SNI.** It sends whatever it is given, an IP literal too, and RFC 6066 forbids one. It

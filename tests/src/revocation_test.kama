@@ -2,13 +2,10 @@
 // it), empty.crl (listing nothing, issued before the revocation) and crldir/<hash>.r0 (revoked.crl under its
 // OpenSSL hashed name); the untrusted CA issues other-ca.crl.
 import { std::io::IoError, std::collections::DynamicArray, std::fs::readText,
-         tls::TlsConfig, tls::TlsError, tls::Verify, tls::Revocation, tls::BADCERT_NO_CRL,
+         tls::TlsConfig, tls::TlsError, tls::Verify, tls::Revocation, tls::BADCERT_NO_CRL, tls::BADCERT_REVOKED,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
          tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome };
 export { revocationTests };
-
-// MBEDTLS_X509_BADCERT_REVOKED.
-comptime uint32 BADCERT_REVOKED = 2ui32;
 
 // The CRL sources a client loads: "file:<name>", "pem:<name>" (read here, handed over as bytes) or "dir:<name>".
 fn Result<Unit, TlsError> load(ref TlsConfig c, const ref string source) {

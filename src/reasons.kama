@@ -1,0 +1,34 @@
+export { BADCERT_EXPIRED, BADCERT_FUTURE, BADCERT_REVOKED, BADCERT_NAME_MISMATCH, BADCERT_NOT_TRUSTED, BADCERT_KEY_USAGE,
+         BADCERT_EXT_KEY_USAGE, BADCERT_BAD_MD, BADCERT_BAD_KEY, BADCERT_NO_CRL, BADCERT_NAME_CONSTRAINTS,
+         BADCRL_NOT_TRUSTED, BADCRL_EXPIRED, BADCRL_FUTURE, BADCRL_BAD_MD,
+         BADCERT_MISSING, BADCERT_SKIP_VERIFY, BADCERT_OTHER, BADCERT_NS_CERT_TYPE, BADCERT_BAD_PK, BADCRL_BAD_PK, BADCRL_BAD_KEY };
+
+// Why a certificate was rejected: the bits of `TlsError::Certificate`'s `flags`. One certificate can fail several checks,
+// so they are flags and not an enum. Each value is pinned to C's by a `_Static_assert` in csrc/ktls.c.
+
+comptime uint32 BADCERT_EXPIRED = 0x01ui32;          // its validity has ended
+comptime uint32 BADCERT_FUTURE = 0x0200ui32;         // its validity has not begun
+comptime uint32 BADCERT_REVOKED = 0x02ui32;          // a CRL lists it
+comptime uint32 BADCERT_NAME_MISMATCH = 0x04ui32;    // it does not name the server (`Verify` says what does)
+comptime uint32 BADCERT_NOT_TRUSTED = 0x08ui32;      // it does not chain to a trust root
+comptime uint32 BADCERT_KEY_USAGE = 0x0800ui32;      // its keyUsage does not allow TLS
+comptime uint32 BADCERT_EXT_KEY_USAGE = 0x1000ui32;  // its extendedKeyUsage, or that of a CA above it, does not allow this side of TLS
+comptime uint32 BADCERT_BAD_MD = 0x4000ui32;         // it is signed with a hash weaker than SHA-256
+comptime uint32 BADCERT_BAD_KEY = 0x010000ui32;      // its key, or the key that signed it or its CRL, is too weak (RSA under 2048 bits)
+comptime uint32 BADCERT_NO_CRL = 0x01000000ui32;     // no CRL from its issuer was loaded, under `Revocation::Complete`
+comptime uint32 BADCERT_NAME_CONSTRAINTS = 0x02000000ui32;   // a CA above it has name constraints, which are not supported yet
+
+// The certificate's CRL was no good, so whether it is revoked is not known.
+comptime uint32 BADCRL_NOT_TRUSTED = 0x10ui32;       // the CRL's signature is not its issuer's
+comptime uint32 BADCRL_EXPIRED = 0x20ui32;           // the CRL's nextUpdate has passed
+comptime uint32 BADCRL_FUTURE = 0x0400ui32;          // the CRL's thisUpdate has not come
+comptime uint32 BADCRL_BAD_MD = 0x020000ui32;        // the CRL is signed with a hash weaker than SHA-256
+
+// Mbed TLS defines these too. No rejected certificate carries one with this package's configuration.
+comptime uint32 BADCERT_MISSING = 0x40ui32;          // no certificate was sent, which is a `Handshake` error
+comptime uint32 BADCERT_SKIP_VERIFY = 0x80ui32;      // nothing was checked, under `Verify::None`
+comptime uint32 BADCERT_OTHER = 0x0100ui32;          // left to a caller's own check
+comptime uint32 BADCERT_NS_CERT_TYPE = 0x2000ui32;   // Netscape's certificate type, which nothing checks
+comptime uint32 BADCERT_BAD_PK = 0x8000ui32;         // the kind of key that signed it, of which every kind is allowed
+comptime uint32 BADCRL_BAD_PK = 0x040000ui32;        // the same, for a CRL
+comptime uint32 BADCRL_BAD_KEY = 0x080000ui32;       // a CRL signed with a key that is too weak, which sets BADCERT_BAD_KEY instead

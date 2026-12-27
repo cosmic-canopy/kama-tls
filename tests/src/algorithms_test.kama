@@ -3,7 +3,7 @@
 // protocol version nothing to use. A raw Mbed TLS client (tests/csrc/raw_client.c) offers what ktls does not have.
 import { std::collections::DynamicArray, std::collections::ConstView,
          tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion, tls::CipherSuite, tls::NamedGroup, tls::SignatureScheme,
-         tls::errorText,
+         tls::errorText, tls::BADCERT_BAD_KEY,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
          tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf,
          tls_tests::pemBody, tls_tests::sameBytes, tls_tests::clientHello, tls_tests::extensionBody, tls_tests::be16,
@@ -132,6 +132,7 @@ type resource Seen {
     string words;
     string chosen;
     DynamicArray<uint8> leaf;
+    uint32 rejection;   // the flags the client refused the certificate with
 
     public ctor after(ref Session p, const ref Outcome o) {
         this.finished = completed(o: o);
@@ -139,6 +140,11 @@ type resource Seen {
         this.words = describe(o: o);
         this.chosen = "";
         this.leaf = DynamicArray.empty();
+        uint32 why = match (o) {
+            case ClientFailed(error: e): match (e) { case Certificate(flags: x, reasons: r): x; case _: 0ui32; };
+            case _: 0ui32;
+        };
+        this.rejection = why;
         if (this.finished) {
             Optional<TlsVersion> v = p.c().protocolVersion();
             bool is13 = match (v) { case Some(value: x): match (x) { case Tls13: true; case _: false; }; case None: false; };
@@ -149,6 +155,7 @@ type resource Seen {
     }
 
     public const fn bool done() { return this.finished; }
+    public const fn uint32 flags() { return this.rejection; }
     public const fn bool tls13() { return this.newest; }
     public const fn string how() { return copy this.words; }
     public const fn string suite() { return copy this.chosen; }
@@ -344,7 +351,7 @@ fn int32 groupTests() {
     pin(c: curve12, v: TlsVersion::Tls12);
     TlsConfig ecdsa = server(name: ec);
     Seen refused = shake(c: curve12, s: ecdsa);
-    f = f + check(ok: !refused.done(), what: "algorithms: TLS 1.2 with X25519 alone refuses a P-256 certificate (".concat(other: refused.how()).concat(other: ")"));
+    f = f + check(ok: refused.flags() == BADCERT_BAD_KEY, what: "algorithms: TLS 1.2 with X25519 alone refuses a P-256 certificate, and says so (".concat(other: refused.how()).concat(other: ")"));
     TlsConfig curve13 = client();
     allowGroup(c: curve13, g: NamedGroup::X25519);
     Seen taken = shake(c: curve13, s: ecdsa);

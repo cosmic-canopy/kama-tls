@@ -1528,44 +1528,66 @@ int32_t ktls_resumed(const ktls_session *s) { return s->resumed; }
 
 uint32_t ktls_verify_flags(const ktls_session *s) { return mbedtls_ssl_get_verify_result(&s->ssl); }
 
-/* Mbed TLS has no words for KTLS_BADCERT_NO_CRL (it would say "Unknown reason"), so it is set aside and said
-   here, after Mbed TLS's own reasons. */
-static const char ktls_no_crl_text[] = "No CRL from the certificate's issuer was loaded\n";
+/* Every verification flag Mbed TLS defines. ktls's own stay clear of these. */
+#define KTLS_MBEDTLS_FLAGS                                                                                             \
+    ((uint32_t)(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCERT_CN_MISMATCH |       \
+                MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCRL_NOT_TRUSTED | MBEDTLS_X509_BADCRL_EXPIRED |     \
+                MBEDTLS_X509_BADCERT_MISSING | MBEDTLS_X509_BADCERT_SKIP_VERIFY | MBEDTLS_X509_BADCERT_OTHER |         \
+                MBEDTLS_X509_BADCERT_FUTURE | MBEDTLS_X509_BADCRL_FUTURE | MBEDTLS_X509_BADCERT_KEY_USAGE |            \
+                MBEDTLS_X509_BADCERT_EXT_KEY_USAGE | MBEDTLS_X509_BADCERT_NS_CERT_TYPE | MBEDTLS_X509_BADCERT_BAD_MD | \
+                MBEDTLS_X509_BADCERT_BAD_PK | MBEDTLS_X509_BADCERT_BAD_KEY | MBEDTLS_X509_BADCRL_BAD_MD |              \
+                MBEDTLS_X509_BADCRL_BAD_PK | MBEDTLS_X509_BADCRL_BAD_KEY))
+
+/* One reason more in a list joined with "; ": as much of it as fits, and its whole length counted. */
+static void ktls_add_reason(const char *reason, size_t n, uint8_t *buf, size_t cap, size_t *at)
+{
+    if (*at > 0) *at += ktls_copy_out("; ", 2, *at < cap ? buf + *at : NULL, *at < cap ? cap - *at : 0);
+    *at += ktls_copy_out(reason, n, *at < cap ? buf + *at : NULL, *at < cap ? cap - *at : 0);
+}
+
+/* What one verification flag says, in `line` when it is Mbed TLS's to say. NULL for a flag nobody defines. A reason
+   starts in lower case, so that a list of them reads inside a sentence ("certificate verify failed: the certificate
+   validity has expired; ..."). One that opens with an acronym ("CRL ...") keeps it. */
+static const char *ktls_reason(uint32_t flag, char *line, size_t size)
+{
+    switch (flag) {
+        /* Mbed TLS says "the certificate Common Name (CN) does not match with the expected CN". */
+        case MBEDTLS_X509_BADCERT_CN_MISMATCH: return "the server name is not among the certificate's names";
+        case KTLS_BADCERT_NO_CRL:              return "no CRL from the certificate's issuer was loaded";
+        case KTLS_BADCERT_NAME_CONSTRAINTS:    return "a CA certificate has name constraints, which are not supported yet";
+        default: break;
+    }
+    if ((flag & KTLS_MBEDTLS_FLAGS) == 0) return NULL;
+    int n = mbedtls_x509_crt_verify_info(line, size, "", flag);
+    while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '.')) line[--n] = 0;   /* some end in a full stop, and most do not */
+    if (n <= 0) return NULL;
+    if (line[0] >= 'A' && line[0] <= 'Z' && line[1] >= 'a' && line[1] <= 'z') line[0] = (char)(line[0] - 'A' + 'a');
+    return line;
+}
 
 size_t ktls_verify_text(uint32_t flags, uint8_t *buf, size_t cap)
 {
-    char text[1024];
-    int n = mbedtls_x509_crt_verify_info(text, sizeof text, "", flags & ~(uint32_t)KTLS_BADCERT_NO_CRL);
-    if (n < 0) n = 0;
-    if ((flags & ~(uint32_t)KTLS_BADCERT_NO_CRL) == 0) n = 0;
-    if ((flags & KTLS_BADCERT_NO_CRL) && (size_t)n + sizeof ktls_no_crl_text < sizeof text) {
-        memcpy(text + n, ktls_no_crl_text, sizeof ktls_no_crl_text - 1);
-        n += (int)(sizeof ktls_no_crl_text - 1);
+    /* Mbed TLS sets every bit when it cannot check the chain at all (mbedtls_x509_crt_verify). */
+    static const char fatal[] = "the certificate chain could not be checked: it is too long, or the check itself failed";
+    if (flags == 0xFFFFFFFFu) return ktls_copy_out(fatal, sizeof fatal - 1, buf, cap);
+    char line[256];
+    uint32_t unknown = 0;
+    size_t at = 0;
+    for (int bit = 0; bit < 32; bit++) {
+        uint32_t flag = (uint32_t)1 << bit;
+        if ((flags & flag) == 0) continue;
+        const char *reason = ktls_reason(flag, line, sizeof line);
+        if (reason == NULL) unknown |= flag;
+        else ktls_add_reason(reason, strlen(reason), buf, cap, &at);
     }
-    /* One reason per line, each ending in '\n'. They are joined with "; ", and each starts in lower case so the
-       list reads inside a sentence ("certificate verify failed: the certificate validity has expired; …"). A
-       reason that opens with an acronym ("CRL …") keeps it. */
-    char joined[1200];
-    size_t out = 0;
-    int line_start = 1;
-    for (int i = 0; i < n && out + 2 < sizeof joined; i++) {
-        char ch = text[i];
-        if (ch == '\n') {
-            while (out > 0 && joined[out - 1] == ' ') out--;
-            if (i + 1 < n) { joined[out++] = ';'; joined[out++] = ' '; }
-            line_start = 1;
-            continue;
-        }
-        if (line_start && ch == ' ') continue;
-        if (line_start && ch >= 'A' && ch <= 'Z' && i + 1 < n && text[i + 1] >= 'a' && text[i + 1] <= 'z') ch = (char)(ch - 'A' + 'a');
-        line_start = 0;
-        joined[out++] = ch;
+    if (unknown != 0) {
+        int n = snprintf(line, sizeof line, "a check without a name failed (flags 0x%08lx)", (unsigned long)unknown);
+        if (n > 0) ktls_add_reason(line, (size_t)n, buf, cap, &at);
     }
-    while (out > 0 && (joined[out - 1] == ' ' || joined[out - 1] == ';')) out--;
-    return ktls_copy_out(joined, out, buf, cap);
+    return at;
 }
 
-/* Words for the key and PEM failures Mbed TLS 4's mbedtls_strerror has no text for (it prints "UNKNOWN ERROR CODE
+/* Words for the key, PEM and ASN.1 failures Mbed TLS 4's mbedtls_strerror has no text for (it prints "UNKNOWN ERROR CODE
    (3C00)"), and for the PSA status codes the key and certificate parsers now return. NULL when this table has
    nothing to say, so the caller falls back to mbedtls_strerror. */
 static const char *ktls_known_text(int32_t code)
@@ -1595,6 +1617,13 @@ static const char *ktls_known_text(int32_t code)
         }
     }
     switch (code) {
+        /* What a certificate, CRL or key that does not parse answers: Mbed TLS keeps the ASN.1 code alone. It uses
+           UNEXPECTED_TAG for a critical extension it does not know, too, and those are the ones met in practice. */
+        case MBEDTLS_ERR_ASN1_UNEXPECTED_TAG:  return "the data is malformed, or a certificate has a critical extension that is not supported (such as name constraints)";
+        case MBEDTLS_ERR_ASN1_OUT_OF_DATA:     return "the data is malformed: it ends too early";
+        case MBEDTLS_ERR_ASN1_INVALID_LENGTH:  return "the data is malformed: a length in it is invalid";
+        case MBEDTLS_ERR_ASN1_LENGTH_MISMATCH: return "the data is malformed: a length in it does not match its contents";
+        case MBEDTLS_ERR_ASN1_INVALID_DATA:    return "the data is malformed: a value in it is invalid";
         case PSA_ERROR_INVALID_ARGUMENT:     return "invalid input data";
         case PSA_ERROR_INSUFFICIENT_MEMORY:  return "out of memory";
         case PSA_ERROR_BUFFER_TOO_SMALL:     return "a buffer is too small";
@@ -1851,16 +1880,34 @@ int32_t ktls_protocol(const ktls_session *s)
    one fails to compile with the name, rather than misreading an error at run time. */
 _Static_assert(KTLS_WANT_READ == -1 && KTLS_CLOSED == -2 && KTLS_TRUNCATED == -7, "stream.kama WANT_READ / CLOSED / TRUNCATED");
 _Static_assert(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED == -9984, "stream.kama CERT_VERIFY_FAILED");
+_Static_assert(MBEDTLS_ERR_SSL_BAD_CERTIFICATE == -31232, "stream.kama BAD_CERTIFICATE");
 _Static_assert(MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE == -30592, "stream.kama FATAL_ALERT");
-/* KTLS_BADCERT_NO_CRL must stay clear of every flag Mbed TLS defines. */
-_Static_assert((KTLS_BADCERT_NO_CRL & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCERT_CN_MISMATCH |
-               MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCRL_NOT_TRUSTED | MBEDTLS_X509_BADCRL_EXPIRED |
-               MBEDTLS_X509_BADCERT_MISSING | MBEDTLS_X509_BADCERT_SKIP_VERIFY | MBEDTLS_X509_BADCERT_OTHER |
-               MBEDTLS_X509_BADCERT_FUTURE | MBEDTLS_X509_BADCRL_FUTURE | MBEDTLS_X509_BADCERT_KEY_USAGE |
-               MBEDTLS_X509_BADCERT_EXT_KEY_USAGE | MBEDTLS_X509_BADCERT_NS_CERT_TYPE | MBEDTLS_X509_BADCERT_BAD_MD |
-               MBEDTLS_X509_BADCERT_BAD_PK | MBEDTLS_X509_BADCERT_BAD_KEY | MBEDTLS_X509_BADCRL_BAD_MD |
-               MBEDTLS_X509_BADCRL_BAD_PK | MBEDTLS_X509_BADCRL_BAD_KEY)) == 0, "KTLS_BADCERT_NO_CRL collides");
-_Static_assert(KTLS_BADCERT_NO_CRL == 0x01000000, "config.kama BADCERT_NO_CRL");
+/* ktls's own flags must stay clear of every flag Mbed TLS defines, and of each other. */
+_Static_assert((KTLS_BADCERT_NO_CRL & KTLS_MBEDTLS_FLAGS) == 0, "KTLS_BADCERT_NO_CRL collides");
+_Static_assert((KTLS_BADCERT_NAME_CONSTRAINTS & (KTLS_MBEDTLS_FLAGS | KTLS_BADCERT_NO_CRL)) == 0, "KTLS_BADCERT_NAME_CONSTRAINTS collides");
+/* src/reasons.kama spells every flag as a literal. */
+_Static_assert(MBEDTLS_X509_BADCERT_EXPIRED == 0x1, "reasons.kama BADCERT_EXPIRED");
+_Static_assert(MBEDTLS_X509_BADCERT_REVOKED == 0x2, "reasons.kama BADCERT_REVOKED");
+_Static_assert(MBEDTLS_X509_BADCERT_CN_MISMATCH == 0x4, "reasons.kama BADCERT_NAME_MISMATCH");
+_Static_assert(MBEDTLS_X509_BADCERT_NOT_TRUSTED == 0x8, "reasons.kama BADCERT_NOT_TRUSTED");
+_Static_assert(MBEDTLS_X509_BADCERT_MISSING == 0x40, "reasons.kama BADCERT_MISSING");
+_Static_assert(MBEDTLS_X509_BADCERT_SKIP_VERIFY == 0x80, "reasons.kama BADCERT_SKIP_VERIFY");
+_Static_assert(MBEDTLS_X509_BADCERT_OTHER == 0x100, "reasons.kama BADCERT_OTHER");
+_Static_assert(MBEDTLS_X509_BADCERT_FUTURE == 0x200, "reasons.kama BADCERT_FUTURE");
+_Static_assert(MBEDTLS_X509_BADCERT_KEY_USAGE == 0x800, "reasons.kama BADCERT_KEY_USAGE");
+_Static_assert(MBEDTLS_X509_BADCERT_EXT_KEY_USAGE == 0x1000, "reasons.kama BADCERT_EXT_KEY_USAGE");
+_Static_assert(MBEDTLS_X509_BADCERT_NS_CERT_TYPE == 0x2000, "reasons.kama BADCERT_NS_CERT_TYPE");
+_Static_assert(MBEDTLS_X509_BADCERT_BAD_MD == 0x4000, "reasons.kama BADCERT_BAD_MD");
+_Static_assert(MBEDTLS_X509_BADCERT_BAD_PK == 0x8000, "reasons.kama BADCERT_BAD_PK");
+_Static_assert(MBEDTLS_X509_BADCERT_BAD_KEY == 0x10000, "reasons.kama BADCERT_BAD_KEY");
+_Static_assert(MBEDTLS_X509_BADCRL_NOT_TRUSTED == 0x10, "reasons.kama BADCRL_NOT_TRUSTED");
+_Static_assert(MBEDTLS_X509_BADCRL_EXPIRED == 0x20, "reasons.kama BADCRL_EXPIRED");
+_Static_assert(MBEDTLS_X509_BADCRL_FUTURE == 0x400, "reasons.kama BADCRL_FUTURE");
+_Static_assert(MBEDTLS_X509_BADCRL_BAD_MD == 0x20000, "reasons.kama BADCRL_BAD_MD");
+_Static_assert(MBEDTLS_X509_BADCRL_BAD_PK == 0x40000, "reasons.kama BADCRL_BAD_PK");
+_Static_assert(MBEDTLS_X509_BADCRL_BAD_KEY == 0x80000, "reasons.kama BADCRL_BAD_KEY");
+_Static_assert(KTLS_BADCERT_NO_CRL == 0x01000000, "reasons.kama BADCERT_NO_CRL");
+_Static_assert(KTLS_BADCERT_NAME_CONSTRAINTS == 0x02000000, "reasons.kama BADCERT_NAME_CONSTRAINTS");
 _Static_assert(MBEDTLS_SSL_VERSION_TLS1_2 == 771 && MBEDTLS_SSL_VERSION_TLS1_3 == 772, "TLS version numbers");
 _Static_assert(KTLS_ERR_NOMEM == -3 && KTLS_ERR_INPUT == -5 && KTLS_ERR_KEY_MISMATCH == -8, "config.kama error codes");
 /* src/algorithms.kama names these by their IANA code points. */

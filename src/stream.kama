@@ -58,6 +58,7 @@ comptime int32 WANT_READ = -1;               // KTLS_WANT_READ
 comptime int32 CLOSED = -2;                  // KTLS_CLOSED: close_notify received
 comptime int32 TRUNCATED = -7;               // KTLS_TRUNCATED: the transport ended without close_notify
 comptime int32 CERT_VERIFY_FAILED = -9984;   // MBEDTLS_ERR_X509_CERT_VERIFY_FAILED (-0x2700)
+comptime int32 BAD_CERTIFICATE = -31232;     // MBEDTLS_ERR_SSL_BAD_CERTIFICATE (-0x7A00): its own usage or curve is wrong
 comptime int32 FATAL_ALERT = -30592;         // MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE (-0x7780): the peer sent one
 // The transport is read and written in pieces of this size: one full TLS record and its overhead.
 comptime isize CHUNK = 17408;
@@ -378,10 +379,10 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
     // names the alert; anything else says why, and whether the handshake had finished.
     unsafe fn TlsError explain(int32 code) {
         uint32 flags = ktls_verify_flags(s: this.session);
-        if (code == CERT_VERIFY_FAILED && flags != 0ui32) {
-            FixedArray<uint8> text = FixedArray.make(size: 1024);
-            isize n = cast<isize>(ktls_verify_text(flags: flags, buf: text.dataPtrMut(), cap: 1024));
-            if (n > 1024) { n = 1024; }
+        if ((code == CERT_VERIFY_FAILED || code == BAD_CERTIFICATE) && flags != 0ui32) {
+            isize n = cast<isize>(ktls_verify_text(flags: flags, buf: null, cap: 0));   // its length, then the text
+            FixedArray<uint8> text = FixedArray.make(size: n);
+            ktls_verify_text(flags: flags, buf: text.dataPtrMut(), cap: cast<usize>(n));
             return TlsError::Certificate(flags: flags, reasons: kama_string_from_raw(src: text.dataPtr(), start: 0, len: n));
         }
         if (code == FATAL_ALERT) {

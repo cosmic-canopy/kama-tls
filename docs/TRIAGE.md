@@ -311,6 +311,8 @@ From the ROADMAP's "On the Mac, next":
     not an enum. One certificate can fail several checks at once, which a single enum value cannot say, and `flags` keeps
     its type, so no caller breaks.
   - **Tests:** each constant against a certificate that fails that way, and the new text for a host name and an IP literal.
+  - **Done in 0.2.0** (`src/reasons.kama`, `reasons_test`). There are 22 constants, one per flag. Fifteen can be set by a
+    certificate or a CRL, and each has its test. Nothing sets the other seven in this configuration, and the file says why.
 
 ## 4. Against production TLS stacks
 
