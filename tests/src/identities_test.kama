@@ -1,13 +1,17 @@
 // A server holding several identities serves each handshake the ones whose certificate names the host the client
-// asked for by SNI: an exact name before a "*." wildcard (which stands for one whole label), the common name when a
-// certificate has no SAN, and the first identity loaded when the client sent no SNI or a name none covers. Each case
+// asked for by SNI: an exact name before a "*." wildcard (which stands for one whole label), the common name only when
+// the server says so and a certificate has no SAN, and the first identity loaded when the client sent no SNI or a name none covers. Each case
 // compares the certificate the client was served with the file's own DER.
 import { std::io::IoError, std::collections::DynamicArray, std::fs::readFile,
          tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::clientConfig, tls_tests::connect, tls_tests::drive,
          tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::pemBody,
          tls_tests::sameBytes, tls_tests::codeOf };
-export { identitiesTests };
+export { identitiesTests, add };
+
+extern "raw_client.h";
+extern fn int32 ktls_test_raw_sni(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key, UnsafeConstPtr<cchar> cert2,
+                                  UnsafeConstPtr<cchar> key2, UnsafeConstPtr<cchar> name);
 
 // `name`.crt and `name`.key as one more identity: 0, or the configuration's error code.
 fn int32 add(ref TlsConfig c, const ref string name) {
@@ -53,17 +57,48 @@ fn int32 choiceTests() {
     f = f + serves(server: s, mode: Verify::Full, tls12: true, name: "other.test", want: "sni-other", what: "identities: a second name under TLS 1.2");
     f = f + serves(server: s, mode: Verify::Full, tls12: false, name: "b.wild.test", want: "sni-wild", what: "identities: a wildcard covers one label");
     f = f + serves(server: s, mode: Verify::Full, tls12: false, name: "a.wild.test", want: "sni-exact", what: "identities: an exact name beats a wildcard loaded before it");
-    f = f + serves(server: s, mode: Verify::Full, tls12: false, name: "cn-only.test", want: "sni-cn", what: "identities: a certificate with no SAN is chosen by its common name");
     f = f + serves(server: s, mode: Verify::Full, tls12: false, name: "OTHER.Test", want: "sni-other", what: "identities: names compare case-insensitively");
     // Two identities name localhost equally well, so both are offered, and the handshake picks by the client's
     // signature algorithms: Mbed TLS's client lists ECDSA first.
     f = f + serves(server: s, mode: Verify::Full, tls12: false, name: "localhost", want: "server-ec", what: "identities: an equal tie goes to the client's preferred key type");
     // The rest are names no identity covers, which a chain-only client accepts: the first identity answers.
-    f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "other.test.", want: "sni-other", what: "identities: a trailing dot is ignored");
+    f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "cn-only.test", want: "server", what: "identities: a common name chooses nothing by default");
     f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "x.b.wild.test", want: "server", what: "identities: a wildcard does not cover two labels");
     f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "unknown.test", want: "server", what: "identities: an unknown name gets the first identity");
     f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "", want: "server", what: "identities: no SNI gets the first identity");
     f = f + check(ok: add(c: s, name: "wronghost") == -4, what: "identities: none can be added once a session uses the configuration");
+    return f;
+}
+
+// The common name chooses an identity only when the server says so, and never for a certificate that has a SAN, even one
+// with no DNS name in it. A name with an underscore and a wildcard under a top-level name follow the client's rule.
+fn int32 nameRuleTests() {
+    int32 f = 0;
+    Result<TlsConfig, TlsError> made = TlsConfig.server();
+    TlsConfig s = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: "identities: server config"); } };
+    bool loaded = add(c: s, name: "server") == 0 && add(c: s, name: "sni-cn") == 0 && add(c: s, name: "ip-san") == 0
+                  && add(c: s, name: "wild-tld") == 0 && add(c: s, name: "underscore") == 0;
+    f = f + check(ok: loaded, what: "identities: certificates without a DNS name load");
+    f = f + check(ok: codeOf(r: s.commonNameFallback(on: true)) == 0, what: "identities: a server can fall back to the common name");
+    f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "cn-only.test", want: "sni-cn", what: "identities: then a certificate with no SAN is chosen by it");
+    f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "ip-san.test", want: "server", what: "identities: but not one with an IP SAN");
+    f = f + serves(server: s, mode: Verify::Chain, tls12: false, name: "a.test", want: "server", what: "identities: *.test chooses nothing");
+    f = f + serves(server: s, mode: Verify::Full, tls12: false, name: "foo_bar.wild.test", want: "underscore", what: "identities: a name with an underscore");
+    f = f + check(ok: codeOf(r: s.commonNameFallback(on: false)) == -4, what: "identities: the rule is fixed once a session uses the configuration");
+    return f;
+}
+
+// A client that sends a trailing dot, which RFC 6066 forbids and this package's own client never does.
+unsafe fn int32 dottedTests() {
+    int32 f = 0;
+    string crt = certPath(name: "server.crt"); string key = certPath(name: "server.key");
+    string crt2 = certPath(name: "sni-other.crt"); string key2 = certPath(name: "sni-other.key");
+    string plain = "other.test"; string dotted = "other.test."; string twice = "other.test..";
+    int32 a = ktls_test_raw_sni(cert: crt.cstr(), key: key.cstr(), cert2: crt2.cstr(), key2: key2.cstr(), name: plain.cstr());
+    int32 b = ktls_test_raw_sni(cert: crt.cstr(), key: key.cstr(), cert2: crt2.cstr(), key2: key2.cstr(), name: dotted.cstr());
+    int32 d = ktls_test_raw_sni(cert: crt.cstr(), key: key.cstr(), cert2: crt2.cstr(), key2: key2.cstr(), name: twice.cstr());
+    f = f + check(ok: a == 1 && b == 1, what: "identities: a server ignores one trailing dot (${a}, ${b})");
+    f = f + check(ok: d == 0, what: "identities: and not two (${d})");
     return f;
 }
 
@@ -88,9 +123,11 @@ fn int32 loadingTests() {
     return f;
 }
 
-fn int32 identitiesTests() {
+unsafe fn int32 identitiesTests() {
     int32 f = 0;
     f = f + choiceTests();
+    f = f + nameRuleTests();
+    f = f + dottedTests();
     f = f + loadingTests();
     return f;
 }

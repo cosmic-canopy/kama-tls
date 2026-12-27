@@ -54,8 +54,8 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 |---|---|---|---|---|---|
 | T3 | **High** | B | A non-critical nameConstraints is ignored, so a constrained CA can issue for any name, and that is accepted under `Verify::Full`. A critical one fails the chain. x509-limbo, 2026-10-26: see the note below. | Fail closed now. Enforce before 1.0, as a carried patch. | decided |
 | T2 | Medium | C | A peer's TLS 1.3 KeyUpdate ends the connection (interop). ktls cannot rekey, so its own key could pass RFC 8446 §5.5's limit on a very long connection. | Carry a patch that answers and rekeys, and offer it upstream. | decided |
-| T12 | Medium | B | A server name with a trailing dot is sent as SNI and matched as written, so `localhost.` fails against a server for `localhost` (interop). It fails closed. | Take one dot off, and refuse an empty label. | decided (0.2.0) |
-| T11 | Low | B | With no SAN, a host name is matched against the CN. The certificate must still chain to a trusted CA and name the host. x509-limbo: `webpki::san::no-san` and `bettertls::nameconstraints::tc736` are accepted, which Go, rustls-webpki and pyca refuse. The fix must also change the server's SNI choice (S-5). | SANs only by default, with an opt-in CN switch. | decided |
+| T12 | Medium | B | A server name with a trailing dot is sent as SNI and matched as written, so `localhost.` fails against a server for `localhost` (interop). It fails closed. | Take one dot off, and refuse an empty label. | fixed in 0.2.0 |
+| T11 | Low | B | With no SAN, a host name is matched against the CN. The certificate must still chain to a trusted CA and name the host. x509-limbo: `webpki::san::no-san` and `bettertls::nameconstraints::tc736` are accepted, which Go, rustls-webpki and pyca refuse. The fix must also change the server's SNI choice (S-5). | SANs only by default, with an opt-in CN switch. | fixed in 0.2.0 |
 | T1 | Low | C | Weak and legacy suites are offered: CCM_8, and CBC with HMAC-SHA1. The handshake's integrity stops a forced downgrade, so a peer has to choose them. | An allow-list that callers may only narrow. | fixed in 0.2.0 |
 | T6 | Low | H | The vendored C is built at `-O3` in release, where Mbed TLS recommends `-O2` for its constant-time code. | Ask kama (KTLS-4); state `-O3` meanwhile. | decided |
 | T7 | Low | E | What crosses into kama is not wiped: exporter values, key-log strings, plaintext. | Document now; area E designs the wiping, for the maintainer's review. | decided |
@@ -144,7 +144,9 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Fix:** one rule on both sides. T11 makes it "SANs only" by default; its opt-in CN switch must use Mbed TLS's
   rule ("no SAN extension") on the server too.
 - **Regression test:** an identity with IP SANs only and a CN, in `identities_test`, with T11.
-- **State:** open, with T11 (0.2.0).
+  Both roles now ask `ktls_cert_covers`. `nameRuleTests` covers it, with the common-name switch on, where the old rule
+  still served the certificate.
+- **State:** fixed in 0.2.0.
 
 #### S-6 · Info · K · A certificate refused for a critical extension reads "UNKNOWN ERROR CODE (0062)"
 
@@ -193,8 +195,11 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - `webpki::malformed-aia` (Go refuses).
 - **Reach:** each needs a trusted CA to issue the certificate. So each is defence in depth, not a path to
   impersonation. The public-suffix wildcard is the one that widens what a mis-issued certificate covers.
-- **Fix:** to be decided with T11's name rules (0.2.0); the wildcard rule first.
-- **State:** open.
+- **Fix:** the wildcard rule, decided on 2026-12-27: a wildcard needs two labels after the star, so `*.com` names nothing.
+  Multi-label public suffixes (`*.co.uk`) would need the Public Suffix List, and Go and rustls-webpki accept them too.
+- **`webpki::v1-cert`** has been refused since 0.2.0 as a side effect. A version 1 certificate can hold no SAN, so nothing names
+  the host (T11). Under `Verify::Chain`, or with the common-name fallback, it is still accepted.
+- **State:** the wildcard is fixed in 0.2.0. The others are open.
 
 #### S-9 · Info · B · Not a defect: limbo's stricter expectations that Go and rustls-webpki share with ktls
 
@@ -210,7 +215,8 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
   The full list is in `tools/limbo/expected.txt`.
 - **Mbed TLS 4.1.2 moved two**, and the count stayed 34 (S-15). `webpki::aki::root-with-aki-missing-keyidentifier` is now
-  accepted, as Go, rustls-webpki and OpenSSL accept it. `rfc5280::san::underscore-dns` is refused, until 0.2.0.
+  accepted, as Go, rustls-webpki and OpenSSL accept it. `rfc5280::san::underscore-dns` was refused in 0.1.10, and is
+  accepted again since 0.2.0, which makes the count 35.
 - **State:** not a defect. Kept in the baseline, so a change in Mbed TLS's behaviour shows.
 
 #### S-10 · Low · B · Valid chains that Mbed TLS's path building does not find
@@ -336,7 +342,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
     `s_client`, against a server with two identities and tickets: the right identity by SNI, a resumption, a second
     group, and no SNI all worked. Since 0.2.0 `algorithms_test` makes the first two, and the fuzz seeds hold two more.
 - **The watch:** `.github/workflows/mbedtls-watch.yml` runs `tools/vendor-mbedtls.sh --check` daily.
-- **State:** fixed in 0.1.10 (not yet published). Underscores again in 0.2.0.
+- **State:** fixed in 0.1.10 (not yet published). 0.2.0 accepts underscores again (`names_test`).
 
 #### S-16 · Info · C · A TLS 1.3 server that shares no group with the client sends no alert
 

@@ -47,6 +47,15 @@ another handle). After the handshake: `protocolVersion()`, `cipherSuite()`, `alp
 `peerCertificate()` (DER), and the channel bindings a SCRAM-…-PLUS login folds in: `tlsServerEndPoint()` (RFC 5929,
 TLS 1.2 and 1.3, the one PostgreSQL uses) and `tlsExporter()` (RFC 9266 tls-exporter, TLS 1.3 only).
 
+**What names a server.** Under `Verify::Full`, a host name must be a DNS name in the certificate's subjectAltName.
+- A `*.` wildcard stands for one whole label, and needs two labels after it: `*.example.com`, never `*.com`.
+- The certificate's common name is not read. For a private CA whose certificates have no subjectAltName,
+  `config.commonNameFallback(on: true)` reads it.
+- An IP address must be an IP subjectAltName.
+- A trailing dot does not count: `db.example.com.` is `db.example.com`.
+
+A server with several identities chooses among them by the same rule.
+
 A TLS 1.3 session can be resumed, which skips the certificate and its signature on the next connection. Both sides opt
 in with `sessionTickets(lifetime:)`, from 1 second to 7 days. A resumed session does not check the certificate again,
 so keep the lifetime short; two hours, OpenSSL's default, is a reasonable choice.
@@ -109,9 +118,6 @@ Revocation is CRLs. Each is revisited when Mbed TLS gains it.
 **Being fixed:**
 - A peer's TLS 1.3 KeyUpdate ends the connection.
 - Name constraints in a CA certificate are not enforced.
-- A host name falls back to the certificate's CN when it has no SAN.
-- A host name with an underscore never matches a certificate's SANs, even one that lists it. 0.1.9 matched them, and
-  0.2.0 will again.
 
 The [ROADMAP](https://github.com/cosmic-canopy/kama-tls/blob/main/docs/ROADMAP.md) has the details and the plan.
 

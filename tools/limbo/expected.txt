@@ -15,10 +15,6 @@ skip extended-key-usage 0
 skip peer-name 0
 
 # --- Accepts: ktls accepts a chain limbo refuses --------------------------------------------------------------------
-# T11: with no SAN, the host name is matched against the CN.
-accepts webpki::san::no-san                                  T11
-accepts bettertls::nameconstraints::tc736                    T11
-
 # S-7: an intermediate's EKU is not checked. Each chain's only path runs through a CA whose EKU is E-mail Protection.
 accepts bettertls::pathbuilding::tc5                         S-7
 accepts bettertls::pathbuilding::tc12                        S-7
@@ -26,12 +22,11 @@ accepts bettertls::pathbuilding::tc38                        S-7
 accepts bettertls::pathbuilding::tc71                        S-7
 accepts bettertls::pathbuilding::tc77                        S-7
 
-# S-8: profile rules Go or rustls-webpki enforce and Mbed TLS does not.
+# S-8: profile rules Go or rustls-webpki enforce and Mbed TLS does not. webpki::v1-cert is refused for its name, since a
+# version 1 certificate has no SAN, and not for its version.
 accepts rfc5280::aki::critical-aki                           S-8
 accepts rfc5280::ski::critical-ski                           S-8
-accepts webpki::san::public-suffix-wildcard-san              S-8
 accepts webpki::malformed-aia                                S-8
-accepts webpki::v1-cert                                      S-8
 accepts webpki::ee-basicconstraints-ca                       S-8
 
 # S-9: limbo's stricter expectations that Go and rustls-webpki do not enforce either (x509-limbo.com, 2026-10-26).
@@ -44,6 +39,7 @@ accepts rfc5280::nc::permitted-dns-match-noncritical         S-9: a non-critical
 accepts rfc5280::nc::not-allowed-in-ee-noncritical           S-9
 accepts rfc5280::pc::ica-noncritical-pc                      S-9
 accepts rfc5280::san::noncritical-with-empty-subject         S-9
+accepts rfc5280::san::underscore-dns                         S-9
 accepts rfc5280::serial::too-long                            S-9
 accepts rfc5280::serial::zero                                S-9
 accepts rfc5280::ski::root-missing-ski                       S-9

@@ -1,9 +1,10 @@
 /* A raw Mbed TLS client, run against a ktls server session in memory, for ClientHellos the package's own client never
-   sends: a TLS 1.3 ticket offered in a TLS 1.2 handshake, a TLS 1.2 client asking for a ticket, and suites and groups
-   that ktls does not have. The client reads
-   the server's output buffer and feeds its input buffer through ktls.h, as kama's TlsStream does. Built for every
-   target (tests/kama.json). */
+   sends: a TLS 1.3 ticket offered in a TLS 1.2 handshake, a TLS 1.2 client asking for a ticket, suites and groups that
+   ktls does not have, and an SNI name with a trailing dot. The client reads the server's output buffer and feeds its
+   input buffer through ktls.h, as kama's TlsStream does. Built for every target (tests/kama.json). */
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS   /* a session's version and ticket length */
+
+#include <string.h>
 
 #include <mbedtls/ssl.h>
 
@@ -191,4 +192,31 @@ int32_t ktls_test_raw_refusals(void)
         ktls_config_sig_algs(c, zero, 1) != KTLS_ERR_INPUT) wrong |= 32;
     ktls_config_release(c);
     return wrong;
+}
+
+int32_t ktls_test_raw_sni(const char *cert, const char *key, const char *cert2, const char *key2, const char *name)
+{
+    ktls_config *c = raw_server(cert, key);
+    if (c == NULL) return -10;
+    if (ktls_config_identity_files(c, cert2, key2, NULL) != 0) { ktls_config_release(c); return -10; }
+    mbedtls_ssl_config conf;
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_init(&ssl);
+    mbedtls_x509_crt second;
+    mbedtls_x509_crt_init(&second);
+    int32_t result = -11;
+    if (raw_client_conf(&conf, MBEDTLS_SSL_VERSION_TLS1_2, MBEDTLS_SSL_VERSION_TLS1_3) == 0 &&
+        mbedtls_x509_crt_parse_file(&second, cert2) == 0 &&
+        mbedtls_ssl_setup(&ssl, &conf) == 0 && mbedtls_ssl_set_hostname(&ssl, name) == 0) {
+        result = raw_connect(c, &ssl, NULL);
+        const mbedtls_x509_crt *served = mbedtls_ssl_get_peer_cert(&ssl);
+        if (result == 0 && served == NULL) result = -12;
+        else if (result == 0) result = served->raw.len == second.raw.len && memcmp(served->raw.p, second.raw.p, second.raw.len) == 0;
+    }
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    mbedtls_x509_crt_free(&second);
+    ktls_config_release(c);
+    return result;
 }

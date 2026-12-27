@@ -69,9 +69,9 @@ Each attacker is listed with what they control and what they would gain.
 ## 3. Trust boundaries
 
 - **kama ↔ C.**
-  - 65 `extern fn`s:
+  - 66 `extern fn`s:
     - `src/stream.kama` 33;
-    - `src/config.kama` 21;
+    - `src/config.kama` 22;
     - `src/certificate.kama` 5;
     - `src/tls.kama` 5;
     - `src/session.kama` 1.
@@ -86,8 +86,8 @@ Each attacker is listed with what they control and what they would gain.
 
   | Callback | Registered through |
   |---|---|
-  | `ktls_verify_cb` | `mbedtls_ssl_conf_verify` |
-  | `ktls_verify_ip_cb` | `mbedtls_ssl_set_verify`, for an IP literal |
+  | `ktls_verify_cb` | `mbedtls_ssl_conf_verify`, a server's sessions |
+  | `ktls_verify_session_cb` | `mbedtls_ssl_set_verify`, every client session: whether the leaf names the server, then `ktls_verify_cb` |
   | `ktls_sni_seen` | `mbedtls_ssl_conf_sni`, a server's identity choice |
   | `ktls_issue_ticket`, `ktls_accept_ticket` | `mbedtls_ssl_conf_session_tickets_cb` |
   | `ktls_bio_send`, `ktls_bio_recv` | `mbedtls_ssl_set_bio`, the memory transport |
@@ -119,6 +119,9 @@ Each attacker is listed with what they control and what they would gain.
 - **A `TlsStream` is used by one isolate at a time.** It is `Sendable` only when its transport is. A configuration may
   be shared.
 
+- **What names a server** is ktls's own rule, not Mbed TLS's: `Verify` in `src/tls.kama` states it. A client checks a
+  server by it, and a server chooses an identity by it. `commonNameFallback(on: true)` widens it to certificates that
+  have no SAN, which is safe only when the CA checks what it puts in a common name.
 - **What may be negotiated** is a fixed list of suites, groups and signature algorithms, which a caller may only narrow.
   Every suite has forward secrecy and an AEAD, and no group costs a server more than a few milliseconds (S-17). Those
   limits hold for the handshake. The signatures inside a peer's chain are judged by Mbed TLS's certificate profile.

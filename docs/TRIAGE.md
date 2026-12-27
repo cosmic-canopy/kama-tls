@@ -218,6 +218,8 @@ From the ROADMAP's "On the Mac, next":
     - By default, `Verify::Full` and the SNI choice use subjectAltNames alone.
     - A `TlsConfig` setter brings back RFC 6125 §6.4.4's fallback. libpq's verify-full still falls back, and the
       PostgreSQL docs make server certificates with only a CN.
+  - **Done in 0.2.0:** `TlsConfig.commonNameFallback(on:)`. ktls decides the name itself, in every client session's
+    verify callback, and a server's SNI choice asks the same function (`ktls_cert_covers`).
 - **T12. A server name with a trailing dot is sent and matched as written.** `localhost.`, the absolute form, names the
   same host as `localhost`. RFC 6066 §3 has the SNI name sent "without a trailing dot". Measured 2026-12-26 on 0.1.9.
   - `ktls_session_new` gives Mbed TLS the name unchanged, which sends it as SNI and compares it with the SANs whole
@@ -238,6 +240,7 @@ From the ROADMAP's "On the Mac, next":
     - a session made for `localhost.` resumes on `localhost`.
     - `identities_test`'s "a trailing dot is ignored" and the fuzz seed `s1-sni-localhost.` send their dot through
       ktls's own client. After the fix they no longer test the server, so `raw_client.c` has to send it.
+  - **Done in 0.2.0** (`ktls_server_name`), with those tests. The fuzz seed is now `s1-raw-sni-dot`.
 - **T13. An idle session holds about 97 KB, and about 130 KB once it has carried a full record each way.** Measured
   2026-12-26 on 0.1.9, macOS arm64: live heap per session, over 1,000 TLS 1.3 pairs with a P-256 certificate, client and
   server averaged.
@@ -338,7 +341,7 @@ offers.
 | Choice per handshake | certificate by SNI | `conf_cert_cb`, SNI callback | `ResolvesServerCert`, `Acceptor` | `GetCertificate`, `GetConfigForClient` | `cert_cb`, ClientHello callback | `select_certificate_cb`, credentials |
 | Suites, groups, sigalgs configurable | yes, to narrow (0.2.0) | yes | yes | TLS 1.2 suites and groups; no sigalgs | yes | yes, TLS 1.3 suites since 2026-08 |
 | Name constraints enforced | **no** | **no** | yes (webpki) | yes | yes | yes |
-| Hostname falls back to the CN | yes, when no SAN | yes | no | no | no, by default (4.1) | unconfirmed |
+| Hostname falls back to the CN | opt-in (0.2.0) | yes | no | no | no, by default (4.1) | unconfirmed |
 | CRLs | yes, Listed / Complete | yes | opt-in | no revocation at all | opt-in | opt-in |
 | OS verifier | no (phase 12) | no | `rustls-platform-verifier` | Windows, macOS | Windows store URI only | no |
 | FIPS 140-3 | no | no | aws-lc-rs | Go module | provider | BoringCrypto |
@@ -503,9 +506,9 @@ findings gate 1.0.
 
 **B. Certificate verification semantics.** Run x509-limbo, and add ktls's own rules beside it:
 - **Each `Verify` mode** against a DNS name, an IP literal, and no name.
-- **`Verify::Chain`** clears only the leaf's CN mismatch. Confirm no other flag can be cleared through it.
-- **The IP path** (`ktls_verify_ip_cb`): IPv4-mapped IPv6, shortened forms such as `127.1`, zone ids.
-- **Hostname matching in Mbed TLS:**
+- **`ktls_verify_session_cb`** clears only the leaf's name mismatch. Confirm no other flag can be cleared through it.
+- **The IP path** (`ktls_san_has_ip`): IPv4-mapped IPv6, shortened forms such as `127.1`, zone ids.
+- **Hostname matching**, which is ktls's own since 0.2.0 (`ktls_name_covers`):
   - wildcards: a partial label (`f*.example.com`), and a wildcard not in the left-most label;
   - a trailing dot (T12), and case;
   - A-labels (IDNA).

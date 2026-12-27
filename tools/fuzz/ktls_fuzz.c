@@ -171,7 +171,7 @@ static void fuzz_narrow(ktls_config *c, uint16_t group)
 }
 
 /* S0  one RSA identity.
-   S1  six identities (SNI scoring), ALPN, tickets.
+   S1  six identities (SNI scoring, the common name among the names), ALPN, tickets.
    S2  a client certificate required, against the CA with its CRL, Complete revocation.
    S3  TLS 1.2 only, with tickets (a TLS 1.2 handshake declines to issue one) and ALPN.
    S4  an ECDSA identity, TLS 1.3 only, a client certificate asked for (verify 3), key logging.
@@ -195,6 +195,7 @@ ktls_config *fuzz_server_config(int v)
             fuzz_identity(c, "sni-wild");
             fuzz_identity(c, "sni-exact");
             fuzz_identity(c, "sni-cn");
+            fuzz_must(ktls_config_cn_fallback(c, 1), "cn_fallback");
             fuzz_alpn(c);
             fuzz_tickets(c, 1);
             break;
@@ -236,6 +237,7 @@ int fuzz_server_keylog(int v) { return v == 4; }
    C9  Full, a client certificate, TLS 1.2 only: the client's Certificate is in the clear.
    C10 Full, "127.0.0.1", TLS 1.2 only, and C11 the same for "::1": the IP path on a certificate in the clear.
    C12 Full, narrowed to P-521, one suite per version and SHA-256 signatures.
+   C13 Full, "cn-only.test", which only a common name carries, with the fallback to it.
    C5 also logs keys, for TLS 1.2's key-log line. */
 ktls_config *fuzz_client_config(int v)
 {
@@ -265,6 +267,7 @@ ktls_config *fuzz_client_config(int v)
         }
         case 8: fuzz_must(ktls_config_verify(c, 0), "verify"); break;
         case 12: fuzz_narrow(c, 25); break;
+        case 13: fuzz_must(ktls_config_cn_fallback(c, 1), "cn_fallback"); break;
         default: break;
     }
     fuzz_rng_party(party);
@@ -278,6 +281,7 @@ const char *fuzz_client_name(int v)
         case 11: return "::1";
         case 2: return NULL;
         case 3: return "wrong.example";
+        case 13: return "cn-only.test";
         default: return "localhost";
     }
 }

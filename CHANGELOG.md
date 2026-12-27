@@ -17,6 +17,10 @@ working and what to do about it.
   earlier version is affected. **If you cannot upgrade yet, allow a server TLS 1.2 only**, with
   `versions(min:, max:)`.
 
+### Fixed
+- **A server could choose an identity that its clients refuse** (S-5): one with only IP addresses in its subjectAltName, by
+  its common name.
+
 ### Changed
 - **Only strong algorithms are negotiated**, from three fixed lists:
   - **Cipher suites:** AES-256-GCM, AES-128-GCM and ChaCha20-Poly1305, with ECDHE under TLS 1.2. The CBC, CCM, ARIA and
@@ -27,12 +31,22 @@ working and what to do about it.
   **What stops working:** a TLS 1.2 peer that has only CBC suites, a peer that has only finite-field or Brainpool groups,
   and under TLS 1.2 a certificate whose key is on a Brainpool curve. Such a peer has to be upgraded, since the lists
   cannot be extended.
+- **A certificate's common name no longer names a server** (T11). `Verify::Full` matches a host name with the certificate's
+  subjectAltName DNS names alone, and a server chooses an identity for SNI by the same rule.
+  - **What stops working:** a certificate with no subjectAltName. It is refused, and `TlsError::Certificate` says that the
+    name does not match. Issue it again with a subjectAltName. Until then, `TlsConfig.commonNameFallback(on: true)` brings
+    the old rule back, on a client or a server.
+- **A wildcard needs two labels after the star.** `*.example.com` works as before, and `*.com` no longer matches anything.
+- **A host name with an underscore matches again** when the certificate lists it, as it did before 0.1.10.
+- **A trailing dot on a server name is taken off** (T12), so `db.example.com.` is `db.example.com` for SNI, for the name
+  check and for resumption. It used to fail. A name that is then empty, or still ends in a dot, is refused with code -5.
 - **AES-GCM is offered first where the CPU runs AES in hardware.** It was always ChaCha20-Poly1305. Downloads from a
   server that follows its client's order are about 1.5 times as fast on Apple silicon.
 - **A TLS 1.2 server takes the client's first cipher suite** that it allows, as a TLS 1.3 server already did. It was the
   server's own first.
 
 ### Added
+- `TlsConfig.commonNameFallback(on:)`, described above.
 - `TlsConfig.cipherSuites(only:)`, `groups(only:)` and `signatureAlgorithms(only:)` narrow the lists, with the enums
   `CipherSuite`, `NamedGroup` and `SignatureScheme`.
   - A protocol version that the lists leave nothing for is not offered.

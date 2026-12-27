@@ -650,5 +650,3 @@ verifier knows more:
 - **Being fixed** (TRIAGE §6, decided 2026-10-25):
   - **A peer's TLS 1.3 KeyUpdate ends the connection**, and ktls never sends one (T2).
   - **Name constraints are not enforced** (T3). A critical one fails the chain, and a non-critical one is ignored.
-  - **A host name falls back to the certificate's CN** when it has no SAN (T11).
-  - **A host name with an underscore never matches a certificate's SANs**, since Mbed TLS 4.1.2 (S-15).

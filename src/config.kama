@@ -30,6 +30,7 @@ extern fn int32 ktls_config_certificate_chain(UnsafePtr c, UnsafeConstPtr<uint8>
 extern fn int32 ktls_config_private_key(UnsafePtr c, UnsafeConstPtr<uint8> data, usize len, UnsafeConstPtr<uint8> password,
                                         usize password_len);
 extern fn int32 ktls_config_alpn(UnsafePtr c, UnsafeConstPtr<uint8> protocol, usize len);
+extern fn int32 ktls_config_cn_fallback(UnsafePtr c, int32 on);
 extern fn int32 ktls_config_versions(UnsafePtr c, int32 min, int32 max);
 extern fn int32 ktls_config_suites(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
 extern fn int32 ktls_config_groups(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
@@ -118,9 +119,8 @@ type resource TlsConfig implements Sendable {
 
     // A server: needs an identity (`identityFiles` / `identityPem`) before it can accept, and asks for no
     // client certificate until `verify(mode: Verify::Chain)`. It may hold several identities, one per call: each
-    // handshake serves the ones whose certificate names the host the client asked for by SNI (subjectAltName DNS
-    // names, else the common name), an exact name before a "*." wildcard, which stands for one whole left-most
-    // label. With no SNI, or a name no identity's certificate carries, it serves the first identity loaded. When
+    // handshake serves the ones whose certificate names the host the client asked for by SNI, by the rule a client
+    // checks a name by (`Verify`), an exact name before a "*." wildcard. With no SNI, or a name no identity's certificate carries, it serves the first identity loaded. When
     // several identities name the host equally well (an RSA and an ECDSA certificate for it), the handshake picks
     // among them by the signature algorithms the client accepts.
     public unsafe ctor Result<TlsConfig, TlsError> server() { return TlsConfig.make(server: 1); }
@@ -228,6 +228,16 @@ type resource TlsConfig implements Sendable {
     // "postgresql", "h2". At most eight.
     public unsafe fn Result<Unit, TlsError> alpn(const ref string protocol) {
         return checked(rc: alpnOf(c: this.handle, name: protocol.bytes()));
+    }
+
+    // Whether a certificate with no subjectAltName at all is named by its subject common name (RFC 6125 section 6.4.4):
+    // by a client that checks the server's name, and by a server that chooses an identity for one. Off by default, as
+    // in current TLS libraries: public CAs have put every name in a subjectAltName for years. Turn it on for a private
+    // CA that still does not. An IP address is never named by a common name.
+    public unsafe fn Result<Unit, TlsError> commonNameFallback(bool on) {
+        int32 v = 0;
+        if (on) { v = 1; }
+        return checked(rc: ktls_config_cn_fallback(c: this.handle, on: v));
     }
 
     // The protocol versions to allow. The default is TLS 1.2 through 1.3.

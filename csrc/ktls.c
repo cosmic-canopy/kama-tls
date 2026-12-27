@@ -167,6 +167,7 @@ struct ktls_config {
 #endif
     int32_t frozen;               /* set, under the lock, when the first session is made from it */
     int32_t server;
+    int32_t cn_fallback;          /* a certificate without a subjectAltName is named by its CN (ktls_cert_covers) */
     int32_t verify;               /* 0 none, 1 chain only, 2 chain and name; a server's 3 asks without requiring */
     mbedtls_ssl_config conf;
     mbedtls_x509_crt trust;
@@ -187,13 +188,8 @@ struct ktls_config {
 };
 
 /* Called by Mbed TLS for each certificate of the chain it built, the trust anchor included, with that
-   certificate's verification flags so far.
-
-   Chain-only verification: the chain must still verify, but the certificate's names are not compared with the
-   server name. A client given a name sends it as SNI, and Mbed TLS then compares it too, so only that mismatch
-   flag is cleared, on the leaf. A client given no name sends no SNI and says so with an explicit
-   mbedtls_ssl_set_hostname(NULL), which Mbed TLS 4 takes as "verify without a name" (it refuses a verifying
-   client only when the hostname was never set at all).
+   certificate's verification flags so far: for a server's session directly, and for a client's through
+   ktls_verify_session_cb, which decides whether the leaf names the server.
 
    Complete revocation (OpenSSL's X509_V_FLAG_CRL_CHECK_ALL, which libpq sets once it has loaded a CRL): every
    certificate needs a CRL from its issuer among those loaded, the trust anchor too (its issuer is itself). Mbed
@@ -201,8 +197,8 @@ struct ktls_config {
    marks the latter KTLS_BADCERT_NO_CRL. */
 static int ktls_verify_cb(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
+    (void)depth;
     const ktls_config *c = ctx;
-    if (!c->server && c->verify == 1 && depth == 0) *flags &= ~(uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH;
     /* With no CRL loaded at all, nothing is covered: OpenSSL fails such a chain too ("unable to get certificate CRL"),
        as libpq sees when sslcrldir names a directory that holds none. */
     if (c->crl_complete) {
@@ -899,6 +895,14 @@ int32_t ktls_config_versions(ktls_config *c, int32_t min, int32_t max)
     return rc != 0 ? rc : ktls_change_end(c, ktls_config_versions_locked(c, min, max));
 }
 
+int32_t ktls_config_cn_fallback(ktls_config *c, int32_t on)
+{
+    int32_t rc = ktls_change_begin(c);
+    if (rc != 0) return rc;
+    c->cn_fallback = on != 0;
+    return ktls_change_end(c, 0);
+}
+
 /* Session resumption, TLS 1.3 only.
 
    A server issues tickets sealed under random AES-256-GCM keys that live only in memory, and accepts one for
@@ -969,7 +973,7 @@ struct ktls_session {
     ktls_buffer keylog;       /* NSS key-log lines not yet taken (ktls_session_keylog) */
     unsigned char ip[16];     /* a client given an IP literal as its server name: the address, 4 or 16 bytes */
     size_t ip_len;            /* 0 when the server name is not an IP literal */
-    char *name;               /* a client: its server name as given, "" for none; what its tickets are bound to */
+    char *name;               /* a client: its server name (ktls_server_name), "" for none; what its tickets are bound to */
     ktls_ticket *ticket;      /* a client: the latest ticket the server sent, until it is taken */
     int32_t resumed;          /* the handshake resumed a session */
 };
@@ -1000,19 +1004,6 @@ static int ktls_san_has_ip(const mbedtls_x509_crt *crt, const unsigned char *ip,
     return 0;
 }
 
-/* A client whose server name is an IP literal: RFC 6066 (section 3) forbids sending it as SNI, so the session
-   gives Mbed TLS no name at all (no SNI, no name compared by Mbed TLS) and compares the address here, on the leaf,
-   under full verification. The configuration's callback runs first, as it does for every other session. */
-static int ktls_verify_ip_cb(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
-{
-    const ktls_session *s = ctx;
-    int rc = ktls_verify_cb(s->config, crt, depth, flags);
-    if (depth == 0 && s->config->verify == 2 && !ktls_san_has_ip(crt, s->ip, s->ip_len)) {
-        *flags |= (uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH;
-    }
-    return rc;
-}
-
 static int ktls_ascii_equal(const unsigned char *a, const unsigned char *b, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
@@ -1024,12 +1015,15 @@ static int ktls_ascii_equal(const unsigned char *a, const unsigned char *b, size
     return 1;
 }
 
-/* How well one certificate name covers `host`: 2 exactly, 1 through a "*." wildcard, which stands for exactly one
-   whole left-most label (RFC 6125 §6.4.3), 0 not at all. DNS names compare ASCII case-insensitively. */
+/* How well one certificate name covers `host`: 2 exactly, 1 through a "*." wildcard, 0 not at all. DNS names compare
+   ASCII case-insensitively. A wildcard stands for exactly one whole left-most label (RFC 6125 section 6.4.3), and needs
+   two labels after it: "*.com" would cover every name under a top-level domain, and covers none. */
 static int ktls_name_covers(const unsigned char *name, size_t name_len, const unsigned char *host, size_t host_len)
 {
     if (name_len == host_len && ktls_ascii_equal(name, host, host_len)) return 2;
     if (name_len > 2 && name[0] == '*' && name[1] == '.') {
+        const unsigned char *parent = memchr(name + 2, '.', name_len - 2);
+        if (parent == NULL || parent == name + 2 || parent == name + name_len - 1) return 0;
         const unsigned char *dot = memchr(host, '.', host_len);
         if (dot != NULL && dot != host) {
             size_t rest = host_len - (size_t)(dot - host);
@@ -1039,24 +1033,46 @@ static int ktls_name_covers(const unsigned char *name, size_t name_len, const un
     return 0;
 }
 
-/* The best any of an identity's names does for `host`: its leaf's subjectAltName dNSNames, or its subject
-   commonNames when it has no dNSName (RFC 6125 §6.4.4). The same names a client checks the certificate against. */
-static int ktls_identity_covers(const ktls_identity *id, const unsigned char *host, size_t host_len)
+/* The best any of a certificate's names does for `host`, the one rule a client checks a server by and a server chooses
+   an identity by. The names are its subjectAltName dNSNames. Its subject commonNames are read only with
+   `cn_fallback`, and only when it has no subjectAltName extension at all (RFC 6125 section 6.4.4). Mbed TLS's own check
+   always falls back, and refuses a name with an underscore, so ktls does not use its answer. */
+static int ktls_cert_covers(const mbedtls_x509_crt *crt, int cn_fallback, const unsigned char *host, size_t host_len)
 {
-    int best = 0, has_dns = 0;
-    for (const mbedtls_x509_sequence *san = &id->cert.subject_alt_names; san != NULL && san->buf.p != NULL; san = san->next) {
-        if ((san->buf.tag & MBEDTLS_ASN1_TAG_VALUE_MASK) != MBEDTLS_X509_SAN_DNS_NAME) continue;
-        has_dns = 1;
-        int m = ktls_name_covers(san->buf.p, san->buf.len, host, host_len);
-        if (m > best) best = m;
+    int best = 0;
+    if (crt->ext_types & MBEDTLS_X509_EXT_SUBJECT_ALT_NAME) {
+        for (const mbedtls_x509_sequence *san = &crt->subject_alt_names; san != NULL && san->buf.p != NULL; san = san->next) {
+            if ((san->buf.tag & MBEDTLS_ASN1_TAG_VALUE_MASK) != MBEDTLS_X509_SAN_DNS_NAME) continue;
+            int m = ktls_name_covers(san->buf.p, san->buf.len, host, host_len);
+            if (m > best) best = m;
+        }
+        return best;
     }
-    if (has_dns) return best;
-    for (const mbedtls_x509_name *n = &id->cert.subject; n != NULL; n = n->next) {
+    if (!cn_fallback) return 0;
+    for (const mbedtls_x509_name *n = &crt->subject; n != NULL; n = n->next) {
         if (n->oid.p == NULL || MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &n->oid) != 0) continue;
         int m = ktls_name_covers(n->val.p, n->val.len, host, host_len);
         if (m > best) best = m;
     }
     return best;
+}
+
+/* Every client session's verify callback. It decides whether the leaf names the server, under full verification alone,
+   and replaces Mbed TLS's answer to that: Mbed TLS gives one when it has a name to send as SNI. An IP literal is
+   compared with the leaf's IP SANs, a host name as ktls_cert_covers says. The configuration's callback then adds what
+   it finds in every certificate. */
+static int ktls_verify_session_cb(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
+{
+    const ktls_session *s = ctx;
+    if (depth == 0) {
+        *flags &= ~(uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH;
+        if (s->config->verify == 2) {
+            int named = s->ip_len > 0 ? ktls_san_has_ip(crt, s->ip, s->ip_len)
+                                      : ktls_cert_covers(crt, s->config->cn_fallback, (const unsigned char *)s->name, strlen(s->name));
+            if (!named) *flags |= (uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH;
+        }
+    }
+    return ktls_verify_cb(s->config, crt, depth, flags);
 }
 
 /* A server records the name the client asked for, then chooses what to serve for it: every identity whose
@@ -1080,13 +1096,14 @@ static int ktls_sni_seen(void *ctx, mbedtls_ssl_context *ssl, const unsigned cha
     if (len > 0 && name[len - 1] == '.') len--;          /* a fully qualified name's trailing dot */
     int best = 0;
     for (const ktls_identity *id = first; id != NULL; id = id->next) {
-        int m = ktls_identity_covers(id, name, len);
+        int m = ktls_cert_covers(&id->cert, s->config->cn_fallback, name, len);
         if (m > best) best = m;
     }
     /* A second ClientHello (after a HelloRetryRequest) chooses again, from an empty list. */
     int rc = mbedtls_ssl_set_hs_own_cert(ssl, NULL, NULL);
     for (ktls_identity *id = s->config->identities; rc == 0 && best > 0 && id != NULL; id = id->next) {
-        if (ktls_identity_covers(id, name, len) == best) rc = mbedtls_ssl_set_hs_own_cert(ssl, &id->cert, &id->key);
+        if (ktls_cert_covers(&id->cert, s->config->cn_fallback, name, len) != best) continue;
+        rc = mbedtls_ssl_set_hs_own_cert(ssl, &id->cert, &id->key);
     }
     return rc;
 }
@@ -1171,12 +1188,32 @@ static int32_t ktls_session_may_start(const ktls_config *c, int has_name)
     return 0;
 }
 
+/* A copy of the server name a client was given, "" for none, without the dot that ends its absolute form: "localhost."
+   names the host "localhost" does, and RFC 6066 (section 3) sends it without. A name that is then empty, or still ends
+   in a dot, has an empty label and is refused. SNI, the name check, the test for an IP literal and a ticket's binding
+   all read this copy, so they agree. */
+static int32_t ktls_server_name(const char *given, char **out)
+{
+    size_t n = given != NULL ? strlen(given) : 0;
+    if (n > 0 && given[n - 1] == '.') {
+        n--;
+        if (n == 0 || given[n - 1] == '.') return KTLS_ERR_INPUT;
+    }
+    char *name = malloc(n + 1);
+    if (name == NULL) return KTLS_ERR_NOMEM;
+    if (n > 0) memcpy(name, given, n);
+    name[n] = 0;
+    *out = name;
+    return 0;
+}
+
 ktls_session *ktls_session_new(ktls_config *c, const char *server_name, int32_t *err)
 {
     *err = 0;
-    int has_name = server_name != NULL && server_name[0] != 0;
     ktls_session *s = calloc(1, sizeof *s);
     if (s == NULL) { *err = KTLS_ERR_NOMEM; return NULL; }
+    if (!c->server && (*err = ktls_server_name(server_name, &s->name)) != 0) { free(s); return NULL; }
+    int has_name = s->name != NULL && s->name[0] != 0;
     /* The checks and the freeze are one step under the lock, so no setter changes the configuration between them,
        or after: from here on it is read without the lock. */
     int32_t rc = ktls_lock(c);
@@ -1186,24 +1223,19 @@ ktls_session *ktls_session_new(ktls_config *c, const char *server_name, int32_t 
         if (rc == 0) c->frozen = 1;
         ktls_unlock(c);
     }
-    if (rc != 0) { *err = rc; free(s); return NULL; }
+    if (rc != 0) { *err = rc; free(s->name); free(s); return NULL; }
     ktls_config_retain(c);
     s->config = c;
     mbedtls_ssl_init(&s->ssl);
     rc = mbedtls_ssl_setup(&s->ssl, &c->conf);
     mbedtls_ssl_set_user_data_p(&s->ssl, s);
-    /* A client sends its name as SNI and, under full verification, checks the certificate against it (chain-only
-       mode clears just the mismatch). With no name it sends no SNI and compares no name, which Mbed TLS 4 wants
-       said explicitly. An IP literal is never sent as SNI (RFC 6066): Mbed TLS is given no name, and a session
-       callback compares the address with the certificate's IP SANs instead. */
-    if (rc == 0 && !c->server && has_name) s->ip_len = mbedtls_x509_crt_parse_cn_inet_pton(server_name, s->ip);
-    if (rc == 0 && !c->server) rc = mbedtls_ssl_set_hostname(&s->ssl, has_name && s->ip_len == 0 ? server_name : NULL);
-    if (rc == 0 && s->ip_len > 0) mbedtls_ssl_set_verify(&s->ssl, ktls_verify_ip_cb, s);
+    /* A client sends its name as SNI. With no name it sends none, which Mbed TLS 4 wants said explicitly. An IP literal
+       is never sent (RFC 6066, section 3), so Mbed TLS is given no name for one. Whether the certificate names the
+       server is ktls's to decide, in the session's own verify callback. */
     if (rc == 0 && !c->server) {
-        size_t n = has_name ? strlen(server_name) : 0;
-        s->name = malloc(n + 1);
-        if (s->name == NULL) rc = KTLS_ERR_NOMEM;
-        else { if (n > 0) memcpy(s->name, server_name, n); s->name[n] = 0; }
+        if (has_name) s->ip_len = mbedtls_x509_crt_parse_cn_inet_pton(s->name, s->ip);
+        rc = mbedtls_ssl_set_hostname(&s->ssl, has_name && s->ip_len == 0 ? s->name : NULL);
+        mbedtls_ssl_set_verify(&s->ssl, ktls_verify_session_cb, s);
     }
     if (rc != 0) { *err = rc; ktls_session_free(s); return NULL; }
     mbedtls_ssl_set_bio(&s->ssl, s, ktls_bio_send, ktls_bio_recv, NULL);

@@ -89,15 +89,18 @@ maintainer's word.
   callbacks.
 - **`tests/csrc/raw_client.c` is a raw Mbed TLS client** run against a ktls server session through `ktls.h`'s buffer
   API, for ClientHellos the package's own client never sends. It is built for every target.
-- **Mbed TLS 4 refuses a verifying client whose hostname was never set, but an explicit
-  `mbedtls_ssl_set_hostname(NULL)` means "verify without a name".** So `Verify::Chain` (libpq's verify-ca) takes
-  an empty server name: no SNI, no name compared. Given a name, it sends SNI, and a verify callback clears only
-  the leaf's CN-mismatch flag.
-- **Mbed TLS sends whatever name it is given as SNI, an IP literal too, and RFC 6066 forbids one.** So a session
-  whose server name is an IP literal gives Mbed TLS no name (`mbedtls_ssl_set_hostname(NULL)`), and a
-  per-session verify callback (`mbedtls_ssl_set_verify`, which takes precedence over the configuration's)
-  compares the address with the leaf's IP SANs under `Verify::Full` (`ktls_verify_ip_cb`). Only an IP SAN
-  names an address, as in OpenSSL's `X509_check_ip` and Go.
+- **Whether a certificate names the server is ktls's answer, never Mbed TLS's.** Mbed TLS falls back to the common name
+  and refuses a name with an underscore. So every client session has its own verify callback (`ktls_verify_session_cb`,
+  through `mbedtls_ssl_set_verify`, which takes precedence over the configuration's). At the leaf it drops Mbed TLS's
+  name-mismatch flag, and sets it again under `Verify::Full` alone when `ktls_cert_covers` or `ktls_san_has_ip` says so.
+  - A server's identity choice asks `ktls_cert_covers` too. Keep one function, or a server serves what its clients refuse.
+  - `Verify` in `src/tls.kama` states the rule for callers. Only an IP SAN names an address, as in OpenSSL's
+    `X509_check_ip` and Go.
+- **A client's server name is read once, by `ktls_server_name`**, which takes off one trailing dot. SNI, the name check, the
+  test for an IP literal and a ticket's binding all use that copy (`ktls_session.name`).
+- **Mbed TLS gets a name only to send as SNI.** It sends whatever it is given, an IP literal too, and RFC 6066 forbids one. It
+  also refuses a verifying client whose hostname was never set. So a session with an IP literal, or with no name
+  (`Verify::Chain`, libpq's verify-ca), sets it to NULL explicitly.
 - **A server's identities are chosen per handshake, in Mbed TLS's SNI callback.** `ktls_sni_seen` hands
   `mbedtls_ssl_set_hs_own_cert` every identity whose certificate covers the SNI name best, and Mbed TLS picks among
   them by the client's signature algorithms. The first identity is also the configuration's own certificate

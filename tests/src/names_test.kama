@@ -1,0 +1,126 @@
+// The one rule a server's name is checked by, as `Verify` states it: DNS SANs and nothing else for a host name, unless
+// the common name is asked for; a wildcard with two labels after it; and one trailing dot taken off a name before
+// anything reads it. The server's side of the same rule is in identities_test.kama.
+import { std::collections::DynamicArray,
+         tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion,
+         tls_tests::check, tls_tests::fail, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect, tls_tests::drive,
+         tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf,
+         tls_tests::BADCERT_CN_MISMATCH, tls_tests::withTickets, tls_tests::mustSession, tls_tests::resume, tls_tests::isResumed,
+         tls_tests::told, tls_tests::Resume };
+export { namesTests };
+
+fn TlsConfig client(Verify mode) {
+    string ca = "ca.crt";
+    Result<TlsConfig, TlsError> made = clientConfig(mode: mode, caName: ca);
+    return match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "client config"); };
+}
+
+fn TlsConfig server(const ref string cert) {
+    Result<TlsConfig, TlsError> made = serverConfig(certName: cert.concat(other: ".crt"), keyName: cert.concat(other: ".key"));
+    return match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "server config"); };
+}
+
+// `c` asks for `name` from a server presenting `cert`: accepted, or refused for the name and for nothing else.
+fn int32 named(const ref TlsConfig c, const ref string cert, const ref string name, bool want, const ref string what) {
+    TlsConfig s = server(cert: cert);
+    Result<Session, TlsError> made = connect(client: c, server: s, name: name);
+    Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: what.concat(other: ": session")); } };
+    Outcome o = p.handshake();
+    bool right = match (o) {
+        case Both: want;
+        case ClientFailed(error: e): match (e) { case Certificate(flags: g, reasons: r): !want && g == BADCERT_CN_MISMATCH; case _: false; };
+        case _: false;
+    };
+    return check(ok: right, what: what.concat(other: " (").concat(other: describe(o: o)).concat(other: ")"));
+}
+
+fn int32 ruleTests() {
+    int32 f = 0;
+    TlsConfig full = client(mode: Verify::Full);
+    f = f + named(c: full, cert: "sni-cn", name: "cn-only.test", want: false, what: "names: a common name alone names nothing");
+    f = f + named(c: full, cert: "sni-wild", name: "b.wild.test", want: true, what: "names: a wildcard with two labels after it covers one");
+    f = f + named(c: full, cert: "sni-wild", name: "a.b.wild.test", want: false, what: "names: and not two");
+    f = f + named(c: full, cert: "sni-wild", name: "wild.test", want: false, what: "names: and not none");
+    f = f + named(c: full, cert: "sni-wild", name: ".wild.test", want: false, what: "names: nor an empty one");
+    f = f + named(c: full, cert: "wild-tld", name: "a.test", want: false, what: "names: a wildcard under a top-level name covers nothing");
+    f = f + named(c: full, cert: "underscore", name: "foo_bar.wild.test", want: true, what: "names: an underscore in a DNS SAN");
+    f = f + named(c: full, cert: "sni-wild", name: "foo_bar.wild.test", want: true, what: "names: an underscore under a wildcard");
+    f = f + named(c: full, cert: "underscore", name: "foo-bar.wild.test", want: false, what: "names: an underscore is not a hyphen");
+    f = f + named(c: full, cert: "sni-exact", name: "A.Wild.TEST", want: true, what: "names: case does not count");
+    f = f + named(c: full, cert: "ip-san", name: "127.0.0.1", want: true, what: "names: an address in an IP SAN");
+    f = f + named(c: full, cert: "ip-san", name: "ip-san.test", want: false, what: "names: a host name is not matched by an IP SAN");
+
+    // Under TLS 1.2 the same callback decides.
+    TlsConfig old = client(mode: Verify::Full);
+    f = f + check(ok: codeOf(r: old.versions(min: TlsVersion::Tls12, max: TlsVersion::Tls12)) == 0, what: "names: TLS 1.2");
+    f = f + named(c: old, cert: "sni-cn", name: "cn-only.test", want: false, what: "names: a common name alone names nothing under TLS 1.2");
+    f = f + named(c: old, cert: "underscore", name: "foo_bar.wild.test", want: true, what: "names: an underscore under TLS 1.2");
+
+    // With the fallback, a certificate with no SAN at all is named by its common name.
+    TlsConfig lax = client(mode: Verify::Full);
+    f = f + check(ok: codeOf(r: lax.commonNameFallback(on: true)) == 0, what: "names: a client can fall back to the common name");
+    f = f + named(c: lax, cert: "sni-cn", name: "cn-only.test", want: true, what: "names: then it is matched");
+    f = f + named(c: lax, cert: "sni-cn", name: "other.test", want: false, what: "names: and still has to match");
+    f = f + named(c: lax, cert: "ip-san", name: "ip-san.test", want: false, what: "names: a certificate with a SAN is never named by its common name");
+    f = f + named(c: lax, cert: "wronghost", name: "localhost", want: false, what: "names: nor is one with another DNS name");
+    f = f + named(c: lax, cert: "cn-ip", name: "127.0.0.1", want: false, what: "names: an address is never matched by a common name");
+    f = f + check(ok: codeOf(r: lax.commonNameFallback(on: false)) == -4, what: "names: the rule is fixed once a session uses the configuration");
+
+    // Chain compares no name, whatever the certificate carries.
+    TlsConfig chain = client(mode: Verify::Chain);
+    f = f + named(c: chain, cert: "sni-cn", name: "cn-only.test", want: true, what: "names: Chain compares none");
+    f = f + named(c: chain, cert: "wild-tld", name: "a.test", want: true, what: "names: Chain compares none with a wildcard");
+    return f;
+}
+
+// `name` is asked for under full verification: the handshake completes, and the server hears `heard` as SNI ("" for none).
+fn int32 sends(const ref string name, const ref string heard, const ref string what) {
+    TlsConfig c = client(mode: Verify::Full);
+    TlsConfig s = server(cert: "server");
+    Result<Session, TlsError> made = connect(client: c, server: s, name: name);
+    Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): { return check(ok: false, what: what.concat(other: ": session")); } };
+    Outcome o = p.handshake();
+    Optional<string> seen = p.s().requestedServerName();
+    string got = match (give seen) { case Some(value: v): give v; case None: ""; };
+    return check(ok: completed(o: o) && got.equals(other: heard), what: what.concat(other: " (").concat(other: describe(o: o)).concat(other: ", SNI \"").concat(other: got).concat(other: "\")"));
+}
+
+// `name` makes no session under `mode`: code -5.
+fn int32 refuses(Verify mode, const ref string name, const ref string what) {
+    TlsConfig c = client(mode: mode);
+    TlsConfig s = server(cert: "server");
+    Result<Session, TlsError> made = connect(client: c, server: s, name: name);
+    int32 code = match (give made) { case Ok(value: x): 0; case Err(error: e): match (e) { case Config(code: n, detail: d): n; case _: -999; }; };
+    return check(ok: code == -5, what: what.concat(other: ": \"").concat(other: name).concat(other: "\" (${code})"));
+}
+
+fn int32 dotTests() {
+    int32 f = 0;
+    f = f + sends(name: "localhost.", heard: "localhost", what: "names: a trailing dot is not sent, and the host still matches");
+    f = f + sends(name: "127.0.0.1.", heard: "", what: "names: an IP literal with a trailing dot is still an IP literal");
+    f = f + sends(name: "LocalHost", heard: "LocalHost", what: "names: a name without one is sent as given");
+    DynamicArray<string> bad = DynamicArray.empty();
+    bad.add(item: "."); bad.add(item: ".."); bad.add(item: "localhost.."); bad.add(item: "127.0.0.1..");
+    foreach (const ref string n in bad) {
+        f = f + refuses(mode: Verify::Full, name: n, what: "names: Full refuses an empty label");
+        f = f + refuses(mode: Verify::Chain, name: n, what: "names: Chain refuses an empty label");
+        f = f + refuses(mode: Verify::None, name: n, what: "names: None refuses an empty label");
+    }
+
+    // A session is bound to the name without its dot, so either form resumes the other's.
+    string plain = "localhost"; string dotted = "localhost.";
+    TlsConfig c = withTickets(server: false, secs: 3600i64);
+    TlsConfig s = withTickets(server: true, secs: 3600i64);
+    Resume a = resume(client: c, server: s, name: plain, session: mustSession(client: c, server: s, name: dotted));
+    f = f + check(ok: isResumed(r: a), what: "names: a session for localhost. resumes on localhost (".concat(other: told(r: a)).concat(other: ")"));
+    Resume b = resume(client: c, server: s, name: dotted, session: mustSession(client: c, server: s, name: plain));
+    f = f + check(ok: isResumed(r: b), what: "names: and the other way round (".concat(other: told(r: b)).concat(other: ")"));
+    return f;
+}
+
+fn int32 namesTests() {
+    int32 f = 0;
+    f = f + ruleTests();
+    f = f + dotTests();
+    return f;
+}

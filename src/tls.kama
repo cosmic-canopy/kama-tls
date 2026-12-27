@@ -110,6 +110,11 @@ type enum TlsVersion { Tls12, Tls13 }
 //   Chain  the certificate must chain to a trust root; its names are not compared (libpq's verify-ca).
 //   Full   the chain AND the server name (libpq's verify-full, every browser). A client's default.
 // A server takes `None` (no client certificate) or `Chain`/`Full` (require one that chains to its roots).
+//
+// What names a host: a DNS name in the certificate's subjectAltName, compared without regard to ASCII case. A "*."
+// wildcard stands for one whole left-most label and needs two labels after it, so "*.example.com" names
+// "db.example.com", and "*.com" names nothing. The common name is not read, unless
+// `TlsConfig.commonNameFallback(on: true)` says so. An IP address is named by an IP subjectAltName alone.
 type enum Verify { None, Chain, Full }
 
 // How certificate revocation lists are applied, once any are loaded.

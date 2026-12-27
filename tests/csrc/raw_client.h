@@ -22,6 +22,10 @@ int32_t ktls_test_raw_tls12_ticket(const char *cert, const char *key);
    failed, or below 0 for a broken fixture. */
 int32_t ktls_test_raw_offer(const char *cert, const char *key, int32_t tls13, const uint16_t *suites, size_t n, int32_t group);
 
+/* A raw client that sends `name` as SNI exactly as given, to a ktls server holding `cert` and then `cert2`: 1 when it was
+   served `cert2`, 0 when `cert`, 2 when the handshake failed, or below 0 for a broken fixture. */
+int32_t ktls_test_raw_sni(const char *cert, const char *key, const char *cert2, const char *key2, const char *name);
+
 /* Whether each narrowing setter refuses what is not on its list, a weak value beside a good one included: 0 when all do,
    else a bit for each that did not. kama's enums cannot spell these. */
 int32_t ktls_test_raw_refusals(void);

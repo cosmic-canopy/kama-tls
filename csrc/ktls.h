@@ -62,14 +62,17 @@ int32_t ktls_win_root_kept(const void *cert, void *disallowed);
    certificate is this side's), then the private key (PEM or DER, decrypted with `password` when it has length),
    which must pair with that certificate (KTLS_ERR_KEY_MISMATCH). A client holds one identity. A server may hold
    several, each loaded the same way: a handshake serves the identities whose certificate names (subjectAltName
-   dNSNames, else the CN) cover the SNI name best, exact before "*." wildcard, and the first identity when the
-   client sent no SNI or a name none covers. A chain waiting for its key blocks another identity (KTLS_ERR_INPUT). */
+   dNSNames, and see ktls_config_cn_fallback) cover the SNI name best, exact before "*." wildcard, and the first
+   identity when the client sent no SNI or a name none covers. A chain waiting for its key blocks another identity (KTLS_ERR_INPUT). */
 int32_t ktls_config_certificate_chain(ktls_config *c, const uint8_t *data, size_t len);
 int32_t ktls_config_private_key(ktls_config *c, const uint8_t *data, size_t len, const uint8_t *password, size_t password_len);
 /* Both steps at once: from files, or from bytes. `password` may be NULL / empty. */
 int32_t ktls_config_identity_files(ktls_config *c, const char *cert, const char *key, const char *password);
 int32_t ktls_config_identity_pem(ktls_config *c, const uint8_t *cert, size_t cert_len,
                                  const uint8_t *key, size_t key_len, const uint8_t *password, size_t password_len);
+/* Whether a certificate with no subjectAltName at all is named by its subject CN: when a client checks the server's name,
+   and when a server chooses an identity for one. Off by default. An IP literal is never named by a CN. */
+int32_t ktls_config_cn_fallback(ktls_config *c, int32_t on);
 int32_t ktls_config_alpn(ktls_config *c, const uint8_t *protocol, size_t len);   /* append one, in preference order */
 int32_t ktls_config_versions(ktls_config *c, int32_t min, int32_t max);         /* 0x0303 TLS 1.2, 0x0304 TLS 1.3 */
 /* What a session may negotiate: cipher suites, key exchange groups and signature algorithms, by IANA code point. ktls has
@@ -109,8 +112,9 @@ typedef struct ktls_ticket ktls_ticket;
 
 /* A client or a server session; retains the configuration. A client's `server_name` is sent as SNI, unless it
    is an IP literal (RFC 6066 forbids one), and full verification compares the certificate with it: a host name
-   with the certificate's names, an IP literal with its IP SANs alone. So full verification needs one. Under
-   chain-only or no verification it may be empty or NULL: no SNI is sent and no name is compared. NULL on
+   with its dNSName SANs (and see ktls_config_cn_fallback), an IP literal with its IP SANs alone. So full verification
+   needs one. Under chain-only or no verification it may be empty or NULL: no SNI is sent and no name is compared. One
+   dot at its end is taken off first, and a name that is then empty, or still ends in a dot, is KTLS_ERR_INPUT. NULL on
    failure, the reason in *err. */
 ktls_session *ktls_session_new(ktls_config *c, const char *server_name, int32_t *err);
 void ktls_session_free(ktls_session *s);

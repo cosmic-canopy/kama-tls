@@ -11,6 +11,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <mbedtls/ssl.h>
+
 #include "ktls_fuzz.h"
 
 typedef struct {
@@ -127,6 +129,82 @@ static void fuzz_pair(const char *label, int sv, int cv, const char *name, int k
     free(to_client.data);
 }
 
+/* A raw Mbed TLS client with its own defaults against server variant `sv`, for a ClientHello ktls's client never sends:
+   `name` as SNI exactly as given, and every suite and group Mbed TLS has. */
+typedef struct {
+    fuzz_wire out;
+    fuzz_bytes in;
+    size_t taken;
+} fuzz_raw;
+
+static int fuzz_raw_send(void *ctx, const unsigned char *buf, size_t len)
+{
+    fuzz_carry(&((fuzz_raw *)ctx)->out, buf, len);
+    return (int)len;
+}
+
+static int fuzz_raw_recv(void *ctx, unsigned char *buf, size_t len)
+{
+    fuzz_raw *r = ctx;
+    size_t n = r->in.len - r->taken;
+    if (n == 0) return MBEDTLS_ERR_SSL_WANT_READ;
+    if (n > len) n = len;
+    memcpy(buf, r->in.data + r->taken, n);
+    r->taken += n;
+    return (int)n;
+}
+
+static void fuzz_raw_take(void *ctx, const uint8_t *buf, size_t len) { fuzz_append(&((fuzz_raw *)ctx)->in, buf, len); }
+
+static void fuzz_raw_client(const char *label, int sv, const char *name)
+{
+    int32_t err;
+    fuzz_rng_reset(FUZZ_SERVER, (uint32_t)sv);
+    fuzz_rng_reset(FUZZ_CLIENT, 0);
+    fuzz_rng_party(FUZZ_SERVER);
+    ktls_session *server = ktls_session_new(fuzz_server_config(sv), NULL, &err);
+    if (server == NULL) { fprintf(stderr, "seeds: %s: no server session: %d\n", label, (int)err); exit(1); }
+    fuzz_rng_party(FUZZ_CLIENT);
+    fuzz_bytes to_server = { 0 };
+    fuzz_raw raw = { .out = { server, &to_server } };
+    mbedtls_ssl_config conf;
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_ssl_init(&ssl);
+    int rc = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
+    if (rc == 0) rc = mbedtls_ssl_setup(&ssl, &conf);
+    if (rc == 0) rc = mbedtls_ssl_set_hostname(&ssl, name);
+    mbedtls_ssl_set_bio(&ssl, &raw, fuzz_raw_send, fuzz_raw_recv, NULL);
+    fuzz_side ss = { .s = server, .client = 0 };
+    int done = 0, closed = 0;
+    for (int turn = 0; rc == 0 && turn < 64 && !ss.closed && !ss.failed; turn++) {
+        fuzz_rng_party(FUZZ_CLIENT);
+        if (!done) {
+            int h = mbedtls_ssl_handshake(&ssl);
+            if (h == 0) { done = 1; if (mbedtls_ssl_write(&ssl, (const unsigned char *)"ping", 4) != 4) rc = -1; }
+            else if (h != MBEDTLS_ERR_SSL_WANT_READ) rc = h;
+        } else if (ss.wrote && !closed) {
+            closed = 1;
+            rc = mbedtls_ssl_close_notify(&ssl);
+        }
+        fuzz_rng_party(FUZZ_SERVER);
+        fuzz_step(&ss, fuzz_raw_take, &raw);
+    }
+    if (rc != 0 || !ss.done || ss.failed || !ss.closed) {
+        fprintf(stderr, "seeds: %s: the connection did not complete (client %d, server done %d failed %d)\n", label, rc, ss.done, ss.failed);
+        exit(1);
+    }
+    fuzz_write_stream("fuzz_server", label, sv, &to_server);
+    printf("seeds: %-24s client sent %5zu bytes, server sent %5zu\n", label, to_server.len, raw.in.len);
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    fuzz_rng_party(FUZZ_CONFIG);
+    ktls_session_free(server);
+    free(to_server.data);
+    free(raw.in.data);
+}
+
 static void fuzz_file_seed(const char *target, const char *label, uint8_t loader, const char *file)
 {
     size_t n;
@@ -186,12 +264,15 @@ int main(int argc, char **argv)
 
     /* The server's choice among its identities, by SNI (Chain mode, so any served certificate verifies). */
     static const char *const names[] = { "other.test", "a.wild.test", "b.wild.test", "cn-only.test", "unknown.test",
-                                         "LOCALHOST", "localhost." };
+                                         "LOCALHOST" };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         char label[64];
         snprintf(label, sizeof label, "s1-sni-%s", names[i]);
         fuzz_pair(label, 1, 3, names[i], FUZZ_KEEP_SERVER, NULL, NULL);
     }
+
+    fuzz_raw_client("s1-raw-sni-dot", 1, "localhost.");
+    fuzz_pair("s1-c13-cn", 1, 13, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
 
     /* Client certificates, TLS 1.3 and TLS 1.2 (where the client's Certificate is in the clear). */
     fuzz_pair("s2-c7-clientcert", 2, 7, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
