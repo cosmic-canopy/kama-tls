@@ -7,7 +7,8 @@
      job and cancelled it, so the run shows as failed. "Re-run failed jobs" on the run's page starts it again. The same
      tests are green on a Mac with the same compiler.
    - **S-17 is in this version, as in every one before it:** a client can make a server spend 350 ms of CPU on one
-     handshake. 0.2.0 fixes it. Whether 0.1.10 should carry the group list alone is the maintainer's to decide.
+     handshake. 0.2.0 fixes it. Whether 0.1.10 should carry the group list alone is the maintainer's to decide. S-19 (Low)
+     is in it too.
    - Publishing is a separate step, on the maintainer's word. Once it is out, date the CHANGELOG's heading and update the
      versions named here.
    - `.github/workflows/mbedtls-watch.yml` watches for the next Mbed TLS release, daily at 06:23 UTC, from 2026-12-28.
@@ -17,13 +18,14 @@
    - **Every local leg is green on `b66934e`** (2026-12-27):
      - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1359 and 0.9.1354);
      - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both;
-     - the fuzz seeds and smoke run, and long runs, whose results are in SECURITY_AUDIT.md;
+     - the fuzz seeds and smoke run, and 30 minutes each of `fuzz_server` and `fuzz_client`, with no crash, leak or hang;
      - by hand against OpenSSL 3.6.4, as client and as server: TLS 1.2 and 1.3, HelloRetryRequest for P-384 and P-521, client
        certificates, RSA-PSS under TLS 1.2, and the refusals (CBC alone, finite-field and Brainpool groups, name
        constraints, a CA for mail, a wrong name).
    - An independent review of the branch found S-19, S-20 and two wrong comments. All are fixed.
-   - **What is left:** CI's result on `main`. Windows and Linux x86-64 run nowhere else for this version. Publishing is the
-     maintainer's step.
+   - **CI on `5affcda`** (2026-12-27): Windows x86-64, Linux x86-64 and x509-limbo passed. macOS got no runner, as on
+     `a57297d`, so that run shows as failed too.
+   - **What is left:** publishing, which is the maintainer's step.
 3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
 4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K.
 5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
