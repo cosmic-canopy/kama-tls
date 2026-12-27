@@ -31,6 +31,9 @@
 #include <psa/crypto.h>
 
 #include "ssl_misc.h"
+/* Whether AES runs in hardware, asked as TF-PSA-Crypto asks for itself (ktls_aes_fast). */
+#include "aesce.h"
+#include "aesni.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -87,8 +90,62 @@ static int ktls_sni_seen(void *ctx, mbedtls_ssl_context *ssl, const unsigned cha
 static int ktls_issue_ticket(void *p, const mbedtls_ssl_session *session, unsigned char *start, const unsigned char *end,
                              size_t *tlen, uint32_t *lifetime);
 static int ktls_accept_ticket(void *p, mbedtls_ssl_session *session, unsigned char *buf, size_t len);
+static int32_t ktls_change_begin(ktls_config *c);
+static int32_t ktls_change_end(ktls_config *c, int32_t rc);
 
 #define KTLS_MAX_ALPN 8
+
+/* What a session may negotiate. Mbed TLS's defaults also hold CBC, CCM-8, ARIA and Camellia suites, Brainpool curves,
+   and finite-field groups whose arithmetic a client can make a server do (SECURITY_AUDIT.md S-17). So these lists are
+   both the default and the most a caller can have: a setter keeps some of a list, and never adds to it. Each is in
+   the order ktls offers it. Every suite has forward secrecy and an AEAD. */
+#define KTLS_SUITES 9
+#define KTLS_GROUPS 5
+#define KTLS_SIG_ALGS 9
+
+/* AES-GCM first where the CPU has AES and carry-less multiply, else ChaCha20-Poly1305, which is then the faster of the
+   two. Both orders hold the same suites. */
+static const uint16_t ktls_suites_aes_first[KTLS_SUITES] = {
+    MBEDTLS_TLS1_3_AES_256_GCM_SHA384,
+    MBEDTLS_TLS1_3_AES_128_GCM_SHA256,
+    MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+};
+static const uint16_t ktls_suites_chacha_first[KTLS_SUITES] = {
+    MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256,
+    MBEDTLS_TLS1_3_AES_256_GCM_SHA384,
+    MBEDTLS_TLS1_3_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+};
+static const uint16_t ktls_groups[KTLS_GROUPS] = {
+    MBEDTLS_SSL_IANA_TLS_GROUP_X25519,
+    MBEDTLS_SSL_IANA_TLS_GROUP_SECP256R1,
+    MBEDTLS_SSL_IANA_TLS_GROUP_SECP384R1,
+    MBEDTLS_SSL_IANA_TLS_GROUP_X448,
+    MBEDTLS_SSL_IANA_TLS_GROUP_SECP521R1
+};
+/* Mbed TLS's default for TLS 1.3 and 1.2 together, spelled out so that an upgrade cannot lengthen it. */
+static const uint16_t ktls_sig_algs[KTLS_SIG_ALGS] = {
+    MBEDTLS_TLS1_3_SIG_ECDSA_SECP256R1_SHA256,
+    MBEDTLS_TLS1_3_SIG_ECDSA_SECP384R1_SHA384,
+    MBEDTLS_TLS1_3_SIG_ECDSA_SECP521R1_SHA512,
+    MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA512,
+    MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA384,
+    MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA256,
+    MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA512,
+    MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA384,
+    MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA256
+};
 
 /* A configuration's id, never reused in the process: a client's ticket is bound to the configuration it was made
    through, and an address can be reused. */
@@ -121,6 +178,9 @@ struct ktls_config {
     ktls_identity *pending;       /* a chain loaded by certificate_chain, waiting for its key */
     char *alpn[KTLS_MAX_ALPN + 1];  /* NULL-terminated, as mbedtls_ssl_conf_alpn_protocols wants */
     int32_t alpn_count;
+    int suites[KTLS_SUITES + 1];            /* what this configuration negotiates, each list ending in a 0 */
+    uint16_t groups[KTLS_GROUPS + 1];
+    uint16_t sig_algs[KTLS_SIG_ALGS + 1];
     uint64_t id;                  /* from ktls_config_ids */
     uint32_t ticket_lifetime;     /* seconds; 0 until ktls_config_session_tickets */
     mbedtls_ssl_ticket_context tickets;   /* a server's ticket keys; ssl_ticket.c locks its own state */
@@ -164,6 +224,135 @@ static void ktls_config_apply_verify(ktls_config *c)
     mbedtls_ssl_conf_verify(&c->conf, ktls_verify_cb, c);
 }
 
+int32_t ktls_aes_fast(void)
+{
+#if defined(MBEDTLS_AESNI_HAVE_CODE)
+    return mbedtls_aesni_has_support(MBEDTLS_AESNI_AES) && mbedtls_aesni_has_support(MBEDTLS_AESNI_CLMUL);
+#elif defined(MBEDTLS_AESCE_HAVE_CODE)
+    return MBEDTLS_AESCE_HAS_SUPPORT() ? 1 : 0;   /* detected on Linux; everywhere else on Arm it is taken as present */
+#else
+    return 0;
+#endif
+}
+
+size_t ktls_suite_order(int32_t aes_fast, uint16_t *buf, size_t cap)
+{
+    const uint16_t *all = aes_fast ? ktls_suites_aes_first : ktls_suites_chacha_first;
+    for (size_t i = 0; i < KTLS_SUITES && i < cap; i++) buf[i] = all[i];
+    return KTLS_SUITES;
+}
+
+/* Marks in `keep` which of `all` the caller's `only` names. An empty `only`, or a value `all` does not hold, is refused. */
+static int32_t ktls_subset(const uint16_t *all, size_t count, const uint16_t *only, size_t n, uint8_t *keep)
+{
+    memset(keep, 0, count);
+    if (n == 0) return KTLS_ERR_INPUT;
+    for (size_t i = 0; i < n; i++) {
+        size_t at = 0;
+        while (at < count && all[at] != only[i]) at++;
+        if (at == count) return KTLS_ERR_INPUT;
+        keep[at] = 1;
+    }
+    return 0;
+}
+
+static int32_t ktls_config_suites_locked(ktls_config *c, const uint16_t *only, size_t n)
+{
+    uint16_t all[KTLS_SUITES];
+    uint8_t keep[KTLS_SUITES];
+    ktls_suite_order(ktls_aes_fast(), all, KTLS_SUITES);
+    int32_t rc = ktls_subset(all, KTLS_SUITES, only, n, keep);
+    if (rc != 0) return rc;
+    size_t k = 0;
+    for (size_t i = 0; i < KTLS_SUITES; i++) if (keep[i]) c->suites[k++] = all[i];
+    c->suites[k] = 0;
+    mbedtls_ssl_conf_ciphersuites(&c->conf, c->suites);
+    return 0;
+}
+
+int32_t ktls_config_suites(ktls_config *c, const uint16_t *only, size_t n)
+{
+    int32_t rc = ktls_change_begin(c);
+    return rc != 0 ? rc : ktls_change_end(c, ktls_config_suites_locked(c, only, n));
+}
+
+static int32_t ktls_config_groups_locked(ktls_config *c, const uint16_t *only, size_t n)
+{
+    uint8_t keep[KTLS_GROUPS];
+    int32_t rc = ktls_subset(ktls_groups, KTLS_GROUPS, only, n, keep);
+    if (rc != 0) return rc;
+    size_t k = 0;
+    for (size_t i = 0; i < KTLS_GROUPS; i++) if (keep[i]) c->groups[k++] = ktls_groups[i];
+    c->groups[k] = MBEDTLS_SSL_IANA_TLS_GROUP_NONE;
+    mbedtls_ssl_conf_groups(&c->conf, c->groups);
+    return 0;
+}
+
+int32_t ktls_config_groups(ktls_config *c, const uint16_t *only, size_t n)
+{
+    int32_t rc = ktls_change_begin(c);
+    return rc != 0 ? rc : ktls_change_end(c, ktls_config_groups_locked(c, only, n));
+}
+
+static int32_t ktls_config_sig_algs_locked(ktls_config *c, const uint16_t *only, size_t n)
+{
+    uint8_t keep[KTLS_SIG_ALGS];
+    int32_t rc = ktls_subset(ktls_sig_algs, KTLS_SIG_ALGS, only, n, keep);
+    if (rc != 0) return rc;
+    size_t k = 0;
+    for (size_t i = 0; i < KTLS_SIG_ALGS; i++) if (keep[i]) c->sig_algs[k++] = ktls_sig_algs[i];
+    c->sig_algs[k] = MBEDTLS_TLS_SIG_NONE;
+    mbedtls_ssl_conf_sig_algs(&c->conf, c->sig_algs);
+    return 0;
+}
+
+int32_t ktls_config_sig_algs(ktls_config *c, const uint16_t *only, size_t n)
+{
+    int32_t rc = ktls_change_begin(c);
+    return rc != 0 ? rc : ktls_change_end(c, ktls_config_sig_algs_locked(c, only, n));
+}
+
+/* Whether the lists leave a protocol version anything to negotiate. TLS 1.3 needs one of its suites and a signature
+   algorithm its CertificateVerify may use, which RSA PKCS#1 v1.5 is not. A TLS 1.2 suite names the key it is signed
+   with, so TLS 1.2 needs a suite and a signature algorithm for the same kind of key; Mbed TLS signs TLS 1.2 with
+   RSA PKCS#1 v1.5 or ECDSA, never RSA-PSS. */
+static int ktls_version_usable(const ktls_config *c, mbedtls_ssl_protocol_version version)
+{
+    int ecdsa = 0, pss = 0, pkcs1 = 0;
+    for (const uint16_t *a = c->sig_algs; *a != MBEDTLS_TLS_SIG_NONE; a++) {
+        switch (*a) {
+            case MBEDTLS_TLS1_3_SIG_ECDSA_SECP256R1_SHA256:
+            case MBEDTLS_TLS1_3_SIG_ECDSA_SECP384R1_SHA384:
+            case MBEDTLS_TLS1_3_SIG_ECDSA_SECP521R1_SHA512: ecdsa = 1; break;
+            case MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA256:
+            case MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA384:
+            case MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA512: pss = 1; break;
+            default: pkcs1 = 1; break;
+        }
+    }
+    for (const int *id = c->suites; *id != 0; id++) {
+        const mbedtls_ssl_ciphersuite_t *suite = mbedtls_ssl_ciphersuite_from_id(*id);
+        if (suite == NULL || suite->min_tls_version != version) continue;
+        if (version == MBEDTLS_SSL_VERSION_TLS1_3 && (ecdsa || pss)) return 1;
+        if (suite->key_exchange == MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA && ecdsa) return 1;
+        if (suite->key_exchange == MBEDTLS_KEY_EXCHANGE_ECDHE_RSA && pkcs1) return 1;
+    }
+    return 0;
+}
+
+/* Before the first session freezes the configuration: a version that its lists leave nothing for is not offered. A
+   client that offered TLS 1.3 with no TLS 1.3 suite would fail against every server that chose it. */
+static int32_t ktls_config_settle_versions(ktls_config *c)
+{
+    mbedtls_ssl_protocol_version min = c->conf.min_tls_version, max = c->conf.max_tls_version;
+    if (max == MBEDTLS_SSL_VERSION_TLS1_3 && !ktls_version_usable(c, max)) max = MBEDTLS_SSL_VERSION_TLS1_2;
+    if (min == MBEDTLS_SSL_VERSION_TLS1_2 && !ktls_version_usable(c, min)) min = MBEDTLS_SSL_VERSION_TLS1_3;
+    if (min > max) return KTLS_ERR_NO_VERSION;
+    mbedtls_ssl_conf_min_tls_version(&c->conf, min);
+    mbedtls_ssl_conf_max_tls_version(&c->conf, max);
+    return 0;
+}
+
 ktls_config *ktls_config_new(int32_t server)
 {
     if (ktls_init() != 0) return NULL;
@@ -186,7 +375,15 @@ ktls_config *ktls_config_new(int32_t server)
         return NULL;
     }
     ktls_config_apply_verify(c);
-    if (c->server) mbedtls_ssl_conf_sni(&c->conf, ktls_sni_seen, NULL);
+    ktls_config_suites_locked(c, ktls_suites_aes_first, KTLS_SUITES);   /* all of each list, in its own order */
+    ktls_config_groups_locked(c, ktls_groups, KTLS_GROUPS);
+    ktls_config_sig_algs_locked(c, ktls_sig_algs, KTLS_SIG_ALGS);
+    if (c->server) {
+        mbedtls_ssl_conf_sni(&c->conf, ktls_sni_seen, NULL);
+        /* Under TLS 1.2 too a server takes the client's first suite that it allows, as Mbed TLS does under TLS 1.3. Every
+           suite here is strong, and the client knows whether its own AES is fast. */
+        mbedtls_ssl_conf_preference_order(&c->conf, MBEDTLS_SSL_SRV_CIPHERSUITE_ORDER_CLIENT);
+    }
     /* TLS 1.3 resumes only with a fresh (EC)DHE. A client offers no PSK mode at all until it opts in to tickets
        (ktls_config_session_tickets), so servers send it none; and it asks for no TLS 1.2 ticket, because TLS 1.2
        resumption is not offered. */
@@ -985,6 +1182,7 @@ ktls_session *ktls_session_new(ktls_config *c, const char *server_name, int32_t 
     int32_t rc = ktls_lock(c);
     if (rc == 0) {
         rc = ktls_session_may_start(c, has_name);
+        if (rc == 0 && !c->frozen) rc = ktls_config_settle_versions(c);
         if (rc == 0) c->frozen = 1;
         ktls_unlock(c);
     }
@@ -1350,6 +1548,7 @@ size_t ktls_error_text(int32_t code, uint8_t *buf, size_t cap)
     static const char truncated[] = "the connection ended without a TLS close_notify (truncated)";
     static const char mismatch[] = "the private key does not match the certificate";
     static const char store[] = "the Windows certificate store could not be read, or holds no root trusted for server authentication";
+    static const char noversion[] = "the cipher suites and signature algorithms allowed leave no allowed protocol version usable";
     static const char unknown[] = "an unknown error code";
     /* Every code ktls, Mbed TLS and PSA return fits in 16 bits. A wider one has no words, and both ktls_known_text and
        mbedtls_strerror negate the code, which INT32_MIN does not survive (SECURITY_AUDIT.md S-14). */
@@ -1362,6 +1561,7 @@ size_t ktls_error_text(int32_t code, uint8_t *buf, size_t cap)
         case KTLS_TRUNCATED:   return ktls_copy_out(truncated, sizeof truncated - 1, buf, cap);
         case KTLS_ERR_KEY_MISMATCH: return ktls_copy_out(mismatch, sizeof mismatch - 1, buf, cap);
         case KTLS_ERR_SYSTEM_STORE: return ktls_copy_out(store, sizeof store - 1, buf, cap);
+        case KTLS_ERR_NO_VERSION: return ktls_copy_out(noversion, sizeof noversion - 1, buf, cap);
         default: break;
     }
     const char *known = ktls_known_text(code);
@@ -1593,3 +1793,18 @@ _Static_assert((KTLS_BADCERT_NO_CRL & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X5
 _Static_assert(KTLS_BADCERT_NO_CRL == 0x01000000, "config.kama BADCERT_NO_CRL");
 _Static_assert(MBEDTLS_SSL_VERSION_TLS1_2 == 771 && MBEDTLS_SSL_VERSION_TLS1_3 == 772, "TLS version numbers");
 _Static_assert(KTLS_ERR_NOMEM == -3 && KTLS_ERR_INPUT == -5 && KTLS_ERR_KEY_MISMATCH == -8, "config.kama error codes");
+/* src/algorithms.kama names these by their IANA code points. */
+_Static_assert(MBEDTLS_TLS1_3_AES_128_GCM_SHA256 == 0x1301 && MBEDTLS_TLS1_3_AES_256_GCM_SHA384 == 0x1302 &&
+               MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256 == 0x1303, "algorithms.kama CipherSuite, TLS 1.3");
+_Static_assert(MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 == 0xC02B && MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 == 0xC02C &&
+               MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 == 0xC02F && MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 == 0xC030 &&
+               MBEDTLS_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 == 0xCCA8 &&
+               MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 == 0xCCA9, "algorithms.kama CipherSuite, TLS 1.2");
+_Static_assert(MBEDTLS_SSL_IANA_TLS_GROUP_SECP256R1 == 23 && MBEDTLS_SSL_IANA_TLS_GROUP_SECP384R1 == 24 &&
+               MBEDTLS_SSL_IANA_TLS_GROUP_SECP521R1 == 25 && MBEDTLS_SSL_IANA_TLS_GROUP_X25519 == 29 &&
+               MBEDTLS_SSL_IANA_TLS_GROUP_X448 == 30, "algorithms.kama NamedGroup");
+_Static_assert(MBEDTLS_TLS1_3_SIG_ECDSA_SECP256R1_SHA256 == 0x0403 && MBEDTLS_TLS1_3_SIG_ECDSA_SECP384R1_SHA384 == 0x0503 &&
+               MBEDTLS_TLS1_3_SIG_ECDSA_SECP521R1_SHA512 == 0x0603 && MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA256 == 0x0804 &&
+               MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA384 == 0x0805 && MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA512 == 0x0806 &&
+               MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA256 == 0x0401 && MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA384 == 0x0501 &&
+               MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA512 == 0x0601, "algorithms.kama SignatureScheme");

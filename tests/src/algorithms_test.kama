@@ -1,0 +1,455 @@
+// What a session may negotiate: the lists of cipher suites, groups and signature algorithms, read off the wire from a
+// ClientHello, by default and narrowed; whose order decides; and what a configuration does when its lists leave a
+// protocol version nothing to use. A raw Mbed TLS client (tests/csrc/raw_client.c) offers what ktls does not have.
+import { std::collections::DynamicArray, std::collections::ConstView,
+         tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion, tls::CipherSuite, tls::NamedGroup, tls::SignatureScheme,
+         tls::errorText,
+         tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
+         tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf,
+         tls_tests::pemBody, tls_tests::sameBytes, tls_tests::clientHello, tls_tests::extensionBody, tls_tests::be16,
+         tls_tests::withTickets, tls_tests::mustSession, tls_tests::resume, tls_tests::isResumed, tls_tests::told, tls_tests::Resume };
+export { algorithmsTests };
+
+extern "ktls.h";
+extern fn int32 ktls_aes_fast();
+extern fn usize ktls_suite_order(int32 aes_fast, UnsafePtr<uint16> buf, usize cap);
+extern "raw_client.h";
+extern fn int32 ktls_test_raw_offer(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key, int32 tls13, UnsafeConstPtr<uint16> suites,
+                                    usize n, int32 group);
+extern fn int32 ktls_test_raw_refusals();
+
+// ClientHello extensions (RFC 8446 section 4.2).
+comptime isize SUPPORTED_GROUPS = 10;
+comptime isize SIGNATURE_ALGORITHMS = 13;
+comptime isize SUPPORTED_VERSIONS = 43;
+// What Mbed TLS adds after a TLS 1.2 client's suites, to say it renegotiates safely (RFC 5746 section 3.3).
+comptime isize EMPTY_RENEGOTIATION_INFO = 0x00FF;
+
+fn string hexes(const ref DynamicArray<isize> v) {
+    string all = "";
+    foreach (isize x in v) { all = all.concat(other: " ${x}"); }
+    return all;
+}
+
+fn bool same(const ref DynamicArray<isize> a, const ref DynamicArray<isize> b) {
+    if (a.length() != b.length()) { return false; }
+    isize i = 0;
+    while (i < a.length()) { if (a[i] != b[i]) { return false; } i = i + 1; }
+    return true;
+}
+
+fn DynamicArray<isize> list9(isize a, isize b, isize c, isize d, isize e, isize g, isize h, isize i, isize j) {
+    DynamicArray<isize> v = DynamicArray.empty();
+    v.add(item: a); v.add(item: b); v.add(item: c); v.add(item: d); v.add(item: e);
+    v.add(item: g); v.add(item: h); v.add(item: i); v.add(item: j);
+    return v;
+}
+
+// The nine suites, spelled here from the RFCs and not taken from the package: AES-GCM first, then ChaCha20 first.
+fn DynamicArray<isize> aesFirst() {
+    return list9(a: 0x1302, b: 0x1301, c: 0x1303, d: 0xC02C, e: 0xC030, g: 0xC02B, h: 0xC02F, i: 0xCCA9, j: 0xCCA8);
+}
+fn DynamicArray<isize> chachaFirst() {
+    return list9(a: 0x1303, b: 0x1302, c: 0x1301, d: 0xCCA9, e: 0xCCA8, g: 0xC02C, h: 0xC030, i: 0xC02B, j: 0xC02F);
+}
+
+// The suites a ClientHello offers, without the renegotiation marker.
+fn DynamicArray<isize> suitesIn(const ref DynamicArray<uint8> hello) {
+    DynamicArray<isize> out = DynamicArray.empty();
+    if (hello.length() < 46) { return out; }
+    isize at = 44 + cast<isize>(hello[43]);
+    isize end = at + 2 + be16(b: hello, at: at);
+    at = at + 2;
+    while (at + 2 <= end && end <= hello.length()) {
+        isize id = be16(b: hello, at: at);
+        if (id != EMPTY_RENEGOTIATION_INFO) { out.add(item: id); }
+        at = at + 2;
+    }
+    return out;
+}
+
+// The 16-bit values of extension `kind`, whose own length takes `lengthBytes` bytes.
+fn DynamicArray<isize> valuesIn(const ref DynamicArray<uint8> hello, isize kind, isize lengthBytes) {
+    DynamicArray<isize> out = DynamicArray.empty();
+    Optional<DynamicArray<uint8>> found = extensionBody(hello: hello, kind: kind);
+    DynamicArray<uint8> body = match (give found) { case Some(value: b): give b; case None: { return out; } };
+    isize at = lengthBytes;
+    while (at + 2 <= body.length()) { out.add(item: be16(b: body, at: at)); at = at + 2; }
+    return out;
+}
+
+fn TlsConfig client() {
+    string ca = "ca.crt";
+    Result<TlsConfig, TlsError> made = clientConfig(mode: Verify::Full, caName: ca);
+    return match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "client config"); };
+}
+
+fn TlsConfig server(const ref string name) {
+    Result<TlsConfig, TlsError> made = serverConfig(certName: name.concat(other: ".crt"), keyName: name.concat(other: ".key"));
+    return match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "server config"); };
+}
+
+fn DynamicArray<uint8> helloOf(const ref TlsConfig c) {
+    string localhost = "localhost";
+    return clientHello(client: c, name: localhost, offer: Optional::None);
+}
+
+fn int32 offers(const ref DynamicArray<isize> got, const ref DynamicArray<isize> want, const ref string what) {
+    string saw = hexes(v: got);
+    return check(ok: same(a: got, b: want), what: what.concat(other: " (").concat(other: saw).concat(other: " )"));
+}
+
+fn void allowSuites(ref TlsConfig c, CipherSuite a, CipherSuite b) {
+    DynamicArray<CipherSuite> only = DynamicArray.empty();
+    only.add(item: a); only.add(item: b);
+    int32 rc = codeOf(r: c.cipherSuites(only: only.view()));
+    if (rc != 0) { panic(msg: "cipherSuites: ${rc}"); }
+}
+
+fn void allowGroup(ref TlsConfig c, NamedGroup g) {
+    DynamicArray<NamedGroup> only = DynamicArray.empty();
+    only.add(item: g);
+    int32 rc = codeOf(r: c.groups(only: only.view()));
+    if (rc != 0) { panic(msg: "groups: ${rc}"); }
+}
+
+fn void allowSignature(ref TlsConfig c, SignatureScheme s) {
+    DynamicArray<SignatureScheme> only = DynamicArray.empty();
+    only.add(item: s);
+    int32 rc = codeOf(r: c.signatureAlgorithms(only: only.view()));
+    if (rc != 0) { panic(msg: "signatureAlgorithms: ${rc}"); }
+}
+
+fn void pin(ref TlsConfig c, TlsVersion v) {
+    int32 rc = codeOf(r: c.versions(min: v, max: v));
+    if (rc != 0) { panic(msg: "versions: ${rc}"); }
+}
+
+// How a handshake for "localhost" ended, and what the client saw of it.
+type resource Seen {
+    bool finished;
+    bool newest;
+    string words;
+    string chosen;
+    DynamicArray<uint8> leaf;
+
+    public ctor after(ref Session p, const ref Outcome o) {
+        this.finished = completed(o: o);
+        this.newest = false;
+        this.words = describe(o: o);
+        this.chosen = "";
+        this.leaf = DynamicArray.empty();
+        if (this.finished) {
+            Optional<TlsVersion> v = p.c().protocolVersion();
+            bool is13 = match (v) { case Some(value: x): match (x) { case Tls13: true; case _: false; }; case None: false; };
+            this.newest = is13;
+            this.chosen = p.c().cipherSuite();
+            this.leaf = p.c().peerCertificate();
+        }
+    }
+
+    public const fn bool done() { return this.finished; }
+    public const fn bool tls13() { return this.newest; }
+    public const fn string how() { return copy this.words; }
+    public const fn string suite() { return copy this.chosen; }
+    public const fn bool sawCertificate(const ref DynamicArray<uint8> der) { return sameBytes(a: this.leaf.view(), b: der.view()); }
+}
+
+fn Seen shake(const ref TlsConfig c, const ref TlsConfig s) {
+    string localhost = "localhost";
+    Result<Session, TlsError> made = connect(client: c, server: s, name: localhost);
+    Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<Session>(msg: "session: ".concat(other: e.message())); };
+    Outcome o = p.handshake();
+    return Seen.after(p: p, o: o);
+}
+
+// The lists on the wire, before and after narrowing.
+unsafe fn int32 wireTests() {
+    int32 f = 0;
+    DynamicArray<isize> own = chachaFirst();
+    if (ktls_aes_fast() != 0) { own = aesFirst(); }
+
+    TlsConfig plain = client();
+    DynamicArray<uint8> h = helloOf(c: plain);
+    f = f + offers(got: suitesIn(hello: h), want: own, what: "algorithms: a client offers nine AEAD suites, in this CPU's order");
+    DynamicArray<isize> groups = DynamicArray.empty();
+    groups.add(item: 29); groups.add(item: 23); groups.add(item: 24); groups.add(item: 30); groups.add(item: 25);
+    f = f + offers(got: valuesIn(hello: h, kind: SUPPORTED_GROUPS, lengthBytes: 2), want: groups,
+                   what: "algorithms: it offers X25519, P-256, P-384, X448 and P-521, and no finite field or Brainpool");
+    DynamicArray<isize> sigs = list9(a: 0x0403, b: 0x0503, c: 0x0603, d: 0x0806, e: 0x0805, g: 0x0804, h: 0x0601, i: 0x0501, j: 0x0401);
+    f = f + offers(got: valuesIn(hello: h, kind: SIGNATURE_ALGORITHMS, lengthBytes: 2), want: sigs,
+                   what: "algorithms: it offers nine signature algorithms, none with SHA-1");
+
+    // Both orders, whatever this CPU is.
+    int32 fast = 0;
+    while (fast < 2) {
+        DynamicArray<uint16> ids = DynamicArray.empty();
+        isize i = 0;
+        while (i < 16) { ids.add(item: 0ui16); i = i + 1; }
+        isize n = cast<isize>(ktls_suite_order(aes_fast: fast, buf: ids.dataPtrMut(), cap: 16));
+        DynamicArray<isize> got = DynamicArray.empty();
+        i = 0;
+        while (i < n && i < 16) { got.add(item: cast<isize>(ids[i])); i = i + 1; }
+        DynamicArray<isize> want = chachaFirst();
+        if (fast == 1) { want = aesFirst(); }
+        f = f + offers(got: got, want: want, what: "algorithms: the suite order with hardware AES ${fast}");
+        fast = fast + 1;
+    }
+
+    // Narrowed: the caller's choice, in the list's order and not the caller's. A second call replaces the first.
+    TlsConfig narrow = client();
+    allowSuites(c: narrow, a: CipherSuite::Tls12EcdheRsaAes128Gcm, b: CipherSuite::Tls13Aes256Gcm);
+    allowGroup(c: narrow, g: NamedGroup::X25519);
+    DynamicArray<NamedGroup> two = DynamicArray.empty();
+    two.add(item: NamedGroup::Secp521r1); two.add(item: NamedGroup::Secp384r1);
+    f = f + check(ok: codeOf(r: narrow.groups(only: two.view())) == 0, what: "algorithms: groups can be set again");
+    allowSignature(c: narrow, s: SignatureScheme::EcdsaSecp256r1Sha256);
+    DynamicArray<SignatureScheme> three = DynamicArray.empty();
+    three.add(item: SignatureScheme::RsaPkcs1Sha256); three.add(item: SignatureScheme::RsaPssSha256); three.add(item: SignatureScheme::RsaPssSha256);
+    f = f + check(ok: codeOf(r: narrow.signatureAlgorithms(only: three.view())) == 0, what: "algorithms: signature algorithms can be set again, one named twice");
+    DynamicArray<uint8> nh = helloOf(c: narrow);
+    DynamicArray<isize> wantSuites = DynamicArray.empty();
+    wantSuites.add(item: 0x1302); wantSuites.add(item: 0xC02F);
+    f = f + offers(got: suitesIn(hello: nh), want: wantSuites, what: "algorithms: narrowed suites, in the list's order");
+    DynamicArray<isize> wantGroups = DynamicArray.empty();
+    wantGroups.add(item: 24); wantGroups.add(item: 25);
+    f = f + offers(got: valuesIn(hello: nh, kind: SUPPORTED_GROUPS, lengthBytes: 2), want: wantGroups, what: "algorithms: narrowed groups, the second call's");
+    DynamicArray<isize> wantSigs = DynamicArray.empty();
+    wantSigs.add(item: 0x0804); wantSigs.add(item: 0x0401);
+    f = f + offers(got: valuesIn(hello: nh, kind: SIGNATURE_ALGORITHMS, lengthBytes: 2), want: wantSigs,
+                   what: "algorithms: narrowed signature algorithms, the second call's");
+    return f;
+}
+
+// What the setters refuse, and that a refusal changes nothing.
+unsafe fn int32 setterTests() {
+    int32 f = 0;
+    TlsConfig c = client();
+    allowSuites(c: c, a: CipherSuite::Tls13Aes128Gcm, b: CipherSuite::Tls13Aes128Gcm);
+    DynamicArray<CipherSuite> noSuites = DynamicArray.empty();
+    DynamicArray<NamedGroup> noGroups = DynamicArray.empty();
+    DynamicArray<SignatureScheme> noSigs = DynamicArray.empty();
+    f = f + check(ok: codeOf(r: c.cipherSuites(only: noSuites.view())) == -5, what: "algorithms: no suite at all is refused");
+    f = f + check(ok: codeOf(r: c.groups(only: noGroups.view())) == -5, what: "algorithms: no group at all is refused");
+    f = f + check(ok: codeOf(r: c.signatureAlgorithms(only: noSigs.view())) == -5, what: "algorithms: no signature algorithm at all is refused");
+    int32 refusals = ktls_test_raw_refusals();
+    f = f + check(ok: refusals == 0, what: "algorithms: CBC, CCM-8, finite-field, Brainpool and SHA-1 cannot be turned on (${refusals})");
+    DynamicArray<uint8> h = helloOf(c: c);   // makes a session, so the configuration is frozen from here
+    DynamicArray<isize> one = DynamicArray.empty();
+    one.add(item: 0x1301);
+    f = f + offers(got: suitesIn(hello: h), want: one, what: "algorithms: a refused call changes nothing");
+    noSuites.add(item: CipherSuite::Tls13Aes256Gcm);
+    noGroups.add(item: NamedGroup::X25519);
+    noSigs.add(item: SignatureScheme::RsaPssSha256);
+    bool frozen = codeOf(r: c.cipherSuites(only: noSuites.view())) == -4 && codeOf(r: c.groups(only: noGroups.view())) == -4
+                  && codeOf(r: c.signatureAlgorithms(only: noSigs.view())) == -4;
+    f = f + check(ok: frozen, what: "algorithms: a configuration in use cannot be narrowed");
+    return f;
+}
+
+// Which suite wins: the client's first that the server allows, under both versions.
+unsafe fn int32 orderTests() {
+    int32 f = 0;
+    string rsa = "server"; string ec = "server-ec";
+    bool fast = ktls_aes_fast() != 0;
+    TlsConfig s = server(name: rsa);
+    TlsConfig c13 = client();
+    Seen a = shake(c: c13, s: s);
+    string want13 = "TLS1-3-CHACHA20-POLY1305-SHA256";
+    if (fast) { want13 = "TLS1-3-AES-256-GCM-SHA384"; }
+    f = f + check(ok: a.done() && a.suite().equals(other: want13), what: "algorithms: TLS 1.3 takes this CPU's suite (".concat(other: a.how()).concat(other: ", ").concat(other: a.suite()).concat(other: ")"));
+    TlsConfig c12 = client();
+    pin(c: c12, v: TlsVersion::Tls12);
+    Seen b = shake(c: c12, s: s);
+    string want12 = "TLS-ECDHE-RSA-WITH-CHACHA20-POLY1305-SHA256";
+    if (fast) { want12 = "TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384"; }
+    f = f + check(ok: b.done() && b.suite().equals(other: want12), what: "algorithms: TLS 1.2 takes it too (".concat(other: b.how()).concat(other: ", ").concat(other: b.suite()).concat(other: ")"));
+
+    string crt = certPath(name: "server.crt"); string key = certPath(name: "server.key");
+    string ecCrt = certPath(name: "server-ec.crt"); string ecKey = certPath(name: "server-ec.key");
+    DynamicArray<uint16> o = DynamicArray.empty();
+    o.add(item: 0xC02Fui16); o.add(item: 0xCCA8ui16); o.add(item: 0xC030ui16);
+    int32 r1 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 0, suites: o.view().dataPtr(), n: 3, group: 0);
+    f = f + check(ok: r1 == 0xC02F, what: "algorithms: a TLS 1.2 server follows a client that prefers AES-128-GCM (${r1})");
+    DynamicArray<uint16> p = DynamicArray.empty();
+    p.add(item: 0xCCA8ui16); p.add(item: 0xC02Fui16); p.add(item: 0xC030ui16);
+    int32 r2 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 0, suites: p.view().dataPtr(), n: 3, group: 0);
+    f = f + check(ok: r2 == 0xCCA8, what: "algorithms: and one that prefers ChaCha20 (${r2})");
+    DynamicArray<uint16> q = DynamicArray.empty();
+    q.add(item: 0x1301ui16); q.add(item: 0x1303ui16); q.add(item: 0x1302ui16);
+    int32 r3 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 1, suites: q.view().dataPtr(), n: 3, group: 0);
+    f = f + check(ok: r3 == 0x1301, what: "algorithms: a TLS 1.3 server follows its client (${r3})");
+
+    // Suites and groups ktls does not have, from a client that offers nothing else.
+    DynamicArray<uint16> cbc = DynamicArray.empty();
+    cbc.add(item: 0xC013ui16); cbc.add(item: 0xC027ui16); cbc.add(item: 0xC028ui16);
+    int32 r4 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 0, suites: cbc.view().dataPtr(), n: 3, group: 0);
+    f = f + check(ok: r4 == 0, what: "algorithms: a server refuses a client with only CBC suites (${r4})");
+    DynamicArray<uint16> ccm12 = DynamicArray.empty();
+    ccm12.add(item: 0xC0AEui16); ccm12.add(item: 0xC0ACui16);
+    int32 r5 = ktls_test_raw_offer(cert: ecCrt.cstr(), key: ecKey.cstr(), tls13: 0, suites: ccm12.view().dataPtr(), n: 2, group: 0);
+    f = f + check(ok: r5 == 0, what: "algorithms: or only TLS 1.2 CCM (${r5})");
+    DynamicArray<uint16> ccm13 = DynamicArray.empty();
+    ccm13.add(item: 0x1305ui16); ccm13.add(item: 0x1304ui16);
+    int32 r6 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 1, suites: ccm13.view().dataPtr(), n: 2, group: 0);
+    f = f + check(ok: r6 == 0, what: "algorithms: or only TLS 1.3 CCM (${r6})");
+    int32 r7 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 1, suites: q.view().dataPtr(), n: 3, group: 260);
+    f = f + check(ok: r7 == 0, what: "algorithms: or only ffdhe8192 (${r7})");
+    int32 r8 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 0, suites: p.view().dataPtr(), n: 3, group: 26);
+    f = f + check(ok: r8 == 0, what: "algorithms: or only brainpoolP256r1 (${r8})");
+    int32 r9 = ktls_test_raw_offer(cert: crt.cstr(), key: key.cstr(), tls13: 1, suites: q.view().dataPtr(), n: 3, group: 30);
+    f = f + check(ok: r9 == 0x1301, what: "algorithms: while X448 alone is served, the control (${r9})");
+    return f;
+}
+
+// Groups: a server that wants another key share asks for it (HelloRetryRequest), and no shared group is a failure.
+fn int32 groupTests() {
+    int32 f = 0;
+    string rsa = "server"; string ec = "server-ec";
+    string localhost = "localhost";
+
+    // The client's first share is X25519, which this server does not take, so only a retry can complete. The server holds
+    // two identities and issues tickets, which a second ClientHello goes through again.
+    TlsConfig s = withTickets(server: true, secs: 3600i64);
+    string crt = certPath(name: "sni-other.crt"); string key = certPath(name: "sni-other.key"); string nopw = "";
+    f = f + check(ok: codeOf(r: s.identityFiles(certificate: crt, key: key, password: nopw)) == 0, what: "algorithms: a second identity");
+    allowGroup(c: s, g: NamedGroup::Secp384r1);
+    TlsConfig c = withTickets(server: false, secs: 3600i64);
+    string other = "other.test";
+    Result<Session, TlsError> made = connect(client: c, server: s, name: other);
+    Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<Session>(msg: "session"); };
+    Outcome o = p.handshake();
+    DynamicArray<uint8> got = p.c().peerCertificate();
+    DynamicArray<uint8> want = pemBody(path: crt);
+    f = f + check(ok: completed(o: o) && sameBytes(a: got.view(), b: want.view()),
+                  what: "algorithms: a HelloRetryRequest for P-384 completes, with the identity the client named (".concat(other: describe(o: o)).concat(other: ")"));
+    Resume r = resume(client: c, server: s, name: other, session: mustSession(client: c, server: s, name: other));
+    f = f + check(ok: isResumed(r: r), what: "algorithms: and a session resumes through one (".concat(other: told(r: r)).concat(other: ")"));
+
+    TlsConfig only448 = client();
+    allowGroup(c: only448, g: NamedGroup::X448);
+    TlsConfig only256 = server(name: rsa);
+    allowGroup(c: only256, g: NamedGroup::Secp256r1);
+    Seen none13 = shake(c: only448, s: only256);
+    f = f + check(ok: !none13.done(), what: "algorithms: no group in common fails under TLS 1.3 (".concat(other: none13.how()).concat(other: ")"));
+    TlsConfig only448v12 = client();
+    allowGroup(c: only448v12, g: NamedGroup::X448);
+    pin(c: only448v12, v: TlsVersion::Tls12);
+    Seen none12 = shake(c: only448v12, s: only256);
+    f = f + check(ok: !none12.done(), what: "algorithms: and under TLS 1.2 (".concat(other: none12.how()).concat(other: ")"));
+
+    // Under TLS 1.2 the groups limit the certificate's curve as well; under TLS 1.3 they do not.
+    TlsConfig curve12 = client();
+    allowGroup(c: curve12, g: NamedGroup::X25519);
+    pin(c: curve12, v: TlsVersion::Tls12);
+    TlsConfig ecdsa = server(name: ec);
+    Seen refused = shake(c: curve12, s: ecdsa);
+    f = f + check(ok: !refused.done(), what: "algorithms: TLS 1.2 with X25519 alone refuses a P-256 certificate (".concat(other: refused.how()).concat(other: ")"));
+    TlsConfig curve13 = client();
+    allowGroup(c: curve13, g: NamedGroup::X25519);
+    Seen taken = shake(c: curve13, s: ecdsa);
+    f = f + check(ok: taken.done() && taken.tls13(), what: "algorithms: TLS 1.3 with X25519 alone takes it (".concat(other: taken.how()).concat(other: ")"));
+    return f;
+}
+
+// Signature algorithms choose what a server with two keys signs with, and refuse one with the wrong key.
+fn int32 signatureTests() {
+    int32 f = 0;
+    string rsa = "server"; string ec = "server-ec";
+    TlsConfig both = server(name: ec);
+    string crt = certPath(name: "server.crt"); string key = certPath(name: "server.key"); string nopw = "";
+    f = f + check(ok: codeOf(r: both.identityFiles(certificate: crt, key: key, password: nopw)) == 0, what: "algorithms: an ECDSA and an RSA identity");
+    TlsConfig pss = client();
+    allowSignature(c: pss, s: SignatureScheme::RsaPssSha384);
+    Seen a = shake(c: pss, s: both);
+    DynamicArray<uint8> rsaCrt = pemBody(path: crt);
+    f = f + check(ok: a.done() && a.tls13() && a.sawCertificate(der: rsaCrt), what: "algorithms: a client with RSA-PSS alone is served the RSA certificate (".concat(other: a.how()).concat(other: ")"));
+    TlsConfig onlyRsa = server(name: rsa);
+    TlsConfig p256 = client();
+    allowSignature(c: p256, s: SignatureScheme::EcdsaSecp256r1Sha256);
+    Seen b = shake(c: p256, s: onlyRsa);
+    f = f + check(ok: !b.done(), what: "algorithms: a client with ECDSA alone refuses an RSA server (".concat(other: b.how()).concat(other: ")"));
+    // The chain's own signatures are not judged by the list: this leaf is ECDSA, signed by an RSA CA.
+    TlsConfig p256again = client();
+    allowSignature(c: p256again, s: SignatureScheme::EcdsaSecp256r1Sha256);
+    TlsConfig onlyEc = server(name: ec);
+    Seen d = shake(c: p256again, s: onlyEc);
+    f = f + check(ok: d.done(), what: "algorithms: and takes an ECDSA server whose CA signs with RSA (".concat(other: d.how()).concat(other: ")"));
+    return f;
+}
+
+// A session through `c`, or the code that refused it.
+fn int32 startCode(const ref TlsConfig c, const ref TlsConfig s) {
+    string localhost = "localhost";
+    Result<Session, TlsError> made = connect(client: c, server: s, name: localhost);
+    return match (give made) {
+        case Ok(value: x): 0;
+        case Err(error: e): match (e) { case Config(code: n, detail: d): n; case _: -999; };
+    };
+}
+
+// A version the lists leave nothing for is not offered, and a configuration left with none makes no session.
+fn int32 versionTests() {
+    int32 f = 0;
+    string rsa = "server";
+    TlsConfig s = server(name: rsa);
+
+    TlsConfig suites12 = client();
+    allowSuites(c: suites12, a: CipherSuite::Tls12EcdheRsaAes256Gcm, b: CipherSuite::Tls12EcdheRsaAes128Gcm);
+    Seen a = shake(c: suites12, s: s);
+    f = f + check(ok: a.done() && !a.tls13(), what: "algorithms: TLS 1.2 suites alone negotiate TLS 1.2 (".concat(other: a.how()).concat(other: ")"));
+    DynamicArray<uint8> h12 = helloOf(c: suites12);
+    bool offered13 = false;
+    foreach (isize v in valuesIn(hello: h12, kind: SUPPORTED_VERSIONS, lengthBytes: 1)) { if (v == 0x0304) { offered13 = true; } }
+    f = f + check(ok: !offered13, what: "algorithms: and do not offer TLS 1.3");
+
+    TlsConfig suites13 = client();
+    allowSuites(c: suites13, a: CipherSuite::Tls13Aes128Gcm, b: CipherSuite::Tls13ChaCha20Poly1305);
+    Seen b = shake(c: suites13, s: s);
+    f = f + check(ok: b.done() && b.tls13(), what: "algorithms: TLS 1.3 suites alone negotiate TLS 1.3 (".concat(other: b.how()).concat(other: ")"));
+    DynamicArray<isize> v13 = valuesIn(hello: helloOf(c: suites13), kind: SUPPORTED_VERSIONS, lengthBytes: 1);
+    f = f + check(ok: v13.length() == 1 && v13[0] == 0x0304, what: "algorithms: and offer nothing older");
+
+    TlsConfig server12 = server(name: rsa);
+    allowSuites(c: server12, a: CipherSuite::Tls12EcdheRsaAes256Gcm, b: CipherSuite::Tls12EcdheRsaAes256Gcm);
+    TlsConfig plain = client();
+    Seen d = shake(c: plain, s: server12);
+    f = f + check(ok: d.done() && !d.tls13(), what: "algorithms: a server with TLS 1.2 suites alone serves TLS 1.2 to a client that offers both (".concat(other: d.how()).concat(other: ")"));
+
+    TlsConfig pkcs1 = client();
+    allowSignature(c: pkcs1, s: SignatureScheme::RsaPkcs1Sha256);
+    Seen g = shake(c: pkcs1, s: s);
+    f = f + check(ok: g.done() && !g.tls13(), what: "algorithms: PKCS#1 signatures alone leave TLS 1.2 (".concat(other: g.how()).concat(other: ")"));
+    TlsConfig pss = client();
+    allowSignature(c: pss, s: SignatureScheme::RsaPssSha256);
+    DynamicArray<isize> vp = valuesIn(hello: helloOf(c: pss), kind: SUPPORTED_VERSIONS, lengthBytes: 1);
+    f = f + check(ok: vp.length() == 1 && vp[0] == 0x0304, what: "algorithms: RSA-PSS signatures alone leave TLS 1.3");
+
+    TlsConfig none = client();
+    allowSuites(c: none, a: CipherSuite::Tls12EcdheRsaAes256Gcm, b: CipherSuite::Tls12EcdheRsaAes256Gcm);
+    pin(c: none, v: TlsVersion::Tls13);
+    int32 left = startCode(c: none, s: s);
+    f = f + check(ok: left == -10, what: "algorithms: TLS 1.2 suites with TLS 1.3 alone allowed make no session (${left})");
+    // Nothing was settled by the refusal: allowing TLS 1.2 again makes the same configuration work.
+    int32 wide = codeOf(r: none.versions(min: TlsVersion::Tls12, max: TlsVersion::Tls13));
+    f = f + check(ok: wide == 0 && startCode(c: none, s: s) == 0, what: "algorithms: and the configuration can still be mended");
+    TlsConfig apart = client();
+    allowSuites(c: apart, a: CipherSuite::Tls12EcdheRsaAes256Gcm, b: CipherSuite::Tls12EcdheRsaAes256Gcm);
+    allowSignature(c: apart, s: SignatureScheme::EcdsaSecp256r1Sha256);
+    int32 split = startCode(c: apart, s: s);
+    f = f + check(ok: split == -10, what: "algorithms: RSA suites with ECDSA signatures make no session (${split})");
+    string words = errorText(code: -10);
+    f = f + check(ok: words.contains(substring: "no allowed protocol version"), what: "algorithms: -10 says why (".concat(other: words).concat(other: ")"));
+    return f;
+}
+
+unsafe fn int32 algorithmsTests() {
+    int32 f = 0;
+    f = f + wireTests();
+    f = f + setterTests();
+    f = f + orderTests();
+    f = f + groupTests();
+    f = f + signatureTests();
+    f = f + versionTests();
+    return f;
+}

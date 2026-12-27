@@ -59,6 +59,14 @@ maintainer's word.
 - **Kama does the I/O.** Mbed TLS only ever sees memory buffers, and `TlsStream<S>` moves bytes over any
   `ReliableStream` S. So a handshake test needs no socket: `tests/` runs client and server over an in-memory
   pipe (`tests/src/pipe.kama`), plus one loopback-TCP case with the server in its own isolate.
+- **What a session may negotiate is ktls's list, never Mbed TLS's default**, which reaches CBC suites and ffdhe8192
+  (SECURITY_AUDIT.md S-17). `ktls_config_new` sets suites, groups and signature algorithms from the tables in
+  `csrc/ktls.c`, and the setters keep some of a table in the table's order.
+  - A value added to a table goes into `src/algorithms.kama`, the `_Static_assert`s at the end of `ktls.c`, and
+    `algorithms_test`, which spells the lists from the RFCs.
+  - There are two suite orders, by whether AES runs in hardware (`ktls_aes_fast`). A test that names the negotiated suite
+    has to ask it.
+  - `ktls_config_settle_versions` runs once, before the freeze: a version the lists leave nothing for is not offered.
 - **`mbedtls_ssl_read` returns 0 for a transport that ended WITHOUT close_notify** (its documented contract)
   and `MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY` for an orderly end. `ktls_read` turns those into `KTLS_TRUNCATED`
   (→ an `UnexpectedEof` IoError) and `KTLS_CLOSED` (→ 0 bytes). Getting this backwards silently turns a

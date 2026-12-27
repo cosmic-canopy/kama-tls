@@ -69,9 +69,9 @@ Each attacker is listed with what they control and what they would gain.
 ## 3. Trust boundaries
 
 - **kama ↔ C.**
-  - 62 `extern fn`s:
+  - 65 `extern fn`s:
     - `src/stream.kama` 33;
-    - `src/config.kama` 18;
+    - `src/config.kama` 21;
     - `src/certificate.kama` 5;
     - `src/tls.kama` 5;
     - `src/session.kama` 1.
@@ -118,6 +118,10 @@ Each attacker is listed with what they control and what they would gain.
 - **What the API hands back is the caller's to protect** (T7): plaintext, exporter values, key-log lines.
 - **A `TlsStream` is used by one isolate at a time.** It is `Sendable` only when its transport is. A configuration may
   be shared.
+
+- **What may be negotiated** is a fixed list of suites, groups and signature algorithms, which a caller may only narrow.
+  Every suite has forward secrecy and an AEAD, and no group costs a server more than a few milliseconds (S-17). Those
+  limits hold for the handshake. The signatures inside a peer's chain are judged by Mbed TLS's certificate profile.
 
 ## 5. Out of scope
 

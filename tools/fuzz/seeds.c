@@ -200,6 +200,10 @@ int main(int argc, char **argv)
     fuzz_pair("s3-c5-tls12", 3, 5, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
     /* An ECDSA server that asks for a certificate and is sent none, with key logging. */
     fuzz_pair("s4-c8-ec-ask", 4, 8, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
+    /* Narrowed lists: a HelloRetryRequest for a group the client offered no share of, and a client with one group. */
+    fuzz_pair("s5-c0-retry", 5, 0, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
+    fuzz_pair("s5-c6-retry-tickets", 5, 6, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
+    fuzz_pair("s0-c12-narrow", 0, 12, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
     fuzz_check_slots(baseline_slots, "seeds");
 
     static const char *const certs[] = { "ca.crt", "ca.der", "client.der", "server.crt", "server-ec.crt", "sni-cn.crt",

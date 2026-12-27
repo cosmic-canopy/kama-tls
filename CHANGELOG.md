@@ -11,6 +11,33 @@ Needs **kama ≥ 0.9.1073**, and so do its tests.
 **This version changes what a connection may negotiate and which certificates verify.** Each change below says what stops
 working and what to do about it.
 
+### Security
+- **A client could make a server spend 350 ms of CPU on one handshake.** Mbed TLS's default key exchange groups include
+  finite-field Diffie-Hellman up to 8192 bits, and a TLS 1.3 server took them (`docs/SECURITY_AUDIT.md` S-17). Every
+  earlier version is affected. **If you cannot upgrade yet, allow a server TLS 1.2 only**, with
+  `versions(min:, max:)`.
+
+### Changed
+- **Only strong algorithms are negotiated**, from three fixed lists:
+  - **Cipher suites:** AES-256-GCM, AES-128-GCM and ChaCha20-Poly1305, with ECDHE under TLS 1.2. The CBC, CCM, ARIA and
+    Camellia suites are gone.
+  - **Groups:** X25519, P-256, P-384, X448 and P-521. The finite-field groups and the Brainpool curves are gone.
+  - **Signature algorithms:** the same nine as before.
+
+  **What stops working:** a TLS 1.2 peer that has only CBC suites, a peer that has only finite-field or Brainpool groups,
+  and under TLS 1.2 a certificate whose key is on a Brainpool curve. Such a peer has to be upgraded, since the lists
+  cannot be extended.
+- **AES-GCM is offered first where the CPU runs AES in hardware.** It was always ChaCha20-Poly1305. Downloads from a
+  server that follows its client's order are about 1.5 times as fast on Apple silicon.
+- **A TLS 1.2 server takes the client's first cipher suite** that it allows, as a TLS 1.3 server already did. It was the
+  server's own first.
+
+### Added
+- `TlsConfig.cipherSuites(only:)`, `groups(only:)` and `signatureAlgorithms(only:)` narrow the lists, with the enums
+  `CipherSuite`, `NamedGroup` and `SignatureScheme`.
+  - A protocol version that the lists leave nothing for is not offered.
+  - A configuration left with no version makes no stream: `TlsError::Config` with code -10.
+
 ## [0.1.10]: not yet published
 
 Needs **kama ≥ 0.9.1073**, and so do its tests.

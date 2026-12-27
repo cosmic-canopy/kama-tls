@@ -1,6 +1,6 @@
 import { core::env::env, std::fs::exists, std::fs::readDir, std::io::IoError, std::collections::ConstView,
          std::collections::DynamicArray, std::time::Duration, tls::TlsError, tls::TlsVersion, tls::Verify, tls::Revocation,
-         tls::errorText, tls::ready };
+         tls::CipherSuite, tls::NamedGroup, tls::SignatureScheme, tls::errorText, tls::ready };
 export { TlsConfig };
 
 // A TLS configuration: the role, what to trust, who this side is, how much to verify, which application
@@ -31,6 +31,9 @@ extern fn int32 ktls_config_private_key(UnsafePtr c, UnsafeConstPtr<uint8> data,
                                         usize password_len);
 extern fn int32 ktls_config_alpn(UnsafePtr c, UnsafeConstPtr<uint8> protocol, usize len);
 extern fn int32 ktls_config_versions(UnsafePtr c, int32 min, int32 max);
+extern fn int32 ktls_config_suites(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
+extern fn int32 ktls_config_groups(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
+extern fn int32 ktls_config_sig_algs(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
 extern fn int32 ktls_config_session_tickets(UnsafePtr c, int64 seconds);
 extern fn int32 ktls_config_trust_count(UnsafePtr c);
 extern fn int32 ktls_config_crl_file(UnsafePtr c, UnsafeConstPtr<cchar> path);
@@ -232,6 +235,39 @@ type resource TlsConfig implements Sendable {
         int32 lo = match (min) { case Tls12: 771; case Tls13: 772; };
         int32 hi = match (max) { case Tls12: 771; case Tls13: 772; };
         return checked(rc: ktls_config_versions(c: this.handle, min: lo, max: hi));
+    }
+
+    // The cipher suites to allow, out of `CipherSuite`, which is the default. Naming fewer is all this can do. The order
+    // they are offered in is not the caller's: AES-GCM goes first on a CPU that runs it in hardware, and
+    // ChaCha20-Poly1305 first elsewhere. A server takes the first of its client's suites that it allows.
+    //
+    // For this and the two setters below: naming none is code -5, and a second call replaces the first. A protocol
+    // version is not offered when what is left cannot serve it, such as TLS 1.3 with no TLS 1.3 suite. If that leaves
+    // no version at all, making a session answers code -10.
+    public unsafe fn Result<Unit, TlsError> cipherSuites(ConstView<CipherSuite> only) {
+        DynamicArray<uint16> ids = DynamicArray.withCapacity(capacity: only.length());
+        foreach (CipherSuite s in only) { ids.add(item: cast<uint16>(s)); }
+        return checked(rc: ktls_config_suites(c: this.handle, only: ids.view().dataPtr(), n: cast<usize>(ids.length())));
+    }
+
+    // The key exchange groups to allow, out of `NamedGroup`. A TLS 1.3 client sends a key share for X25519 when it is
+    // allowed, else for the first allowed of P-256, P-384, X448 and P-521; a server that wants another of them asks for
+    // it, at the cost of a round trip. Under TLS 1.2 this also limits the curve of the peer's certificate: without
+    // `Secp256r1`, a P-256 certificate is refused there.
+    public unsafe fn Result<Unit, TlsError> groups(ConstView<NamedGroup> only) {
+        DynamicArray<uint16> ids = DynamicArray.withCapacity(capacity: only.length());
+        foreach (NamedGroup g in only) { ids.add(item: cast<uint16>(g)); }
+        return checked(rc: ktls_config_groups(c: this.handle, only: ids.view().dataPtr(), n: cast<usize>(ids.length())));
+    }
+
+    // The signature algorithms to allow in the handshake, out of `SignatureScheme`: the peer's proof that it holds its
+    // certificate's key, and this side's. A peer also reads the list as what it may send a certificate signed with, so
+    // a client that leaves out the PKCS#1 schemes may be refused by a server whose CA signs with them. This side does
+    // not judge a chain's own signatures by it: those need SHA-256 or better, and RSA keys of 2048 bits or more.
+    public unsafe fn Result<Unit, TlsError> signatureAlgorithms(ConstView<SignatureScheme> only) {
+        DynamicArray<uint16> ids = DynamicArray.withCapacity(capacity: only.length());
+        foreach (SignatureScheme s in only) { ids.add(item: cast<uint16>(s)); }
+        return checked(rc: ktls_config_sig_algs(c: this.handle, only: ids.view().dataPtr(), n: cast<usize>(ids.length())));
     }
 
     // Session resumption (TLS 1.3): a later connection skips the certificate and its signature, though not a round

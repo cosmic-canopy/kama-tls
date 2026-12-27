@@ -33,7 +33,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 |---|---|---|
 | A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. The fuzz runs reach 117 of `ktls.c`'s 119 functions, and found S-14 (fixed) and S-12 (upstream's). Read so far: `ktls_buffer_append` (S-2). |
 | B. Certificate verification | in progress | `tools/limbo.sh` built and run: T3 and T11 confirmed, S-5, S-7 to S-11. Next: ktls's own rules beside it (TRIAGE §5.2 B). |
-| C. The protocol | not started | T1, T2, S-15 (fixed), S-16. Upstream #10890 and #10708 are to check. |
+| C. The protocol | not started | T1, T14, S-15 and S-17 (fixed), T2, S-16. Upstream #10890 and #10708 are to check. |
 | D. Resumption | in progress | `shared_tickets_test`. Upstream #10916 is to check against `TlsSession`. |
 | E. Secrets | in progress | S-1. The wiping design for what crosses into kama (T7). |
 | F. Concurrency | in progress | `sanitize.sh thread` is clean, with a known blind spot (S-3). |
@@ -56,7 +56,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 | T2 | Medium | C | A peer's TLS 1.3 KeyUpdate ends the connection (interop). ktls cannot rekey, so its own key could pass RFC 8446 §5.5's limit on a very long connection. | Carry a patch that answers and rekeys, and offer it upstream. | decided |
 | T12 | Medium | B | A server name with a trailing dot is sent as SNI and matched as written, so `localhost.` fails against a server for `localhost` (interop). It fails closed. | Take one dot off, and refuse an empty label. | decided (0.2.0) |
 | T11 | Low | B | With no SAN, a host name is matched against the CN. The certificate must still chain to a trusted CA and name the host. x509-limbo: `webpki::san::no-san` and `bettertls::nameconstraints::tc736` are accepted, which Go, rustls-webpki and pyca refuse. The fix must also change the server's SNI choice (S-5). | SANs only by default, with an opt-in CN switch. | decided |
-| T1 | Low | C | Weak and legacy suites are offered: CCM_8, and CBC with HMAC-SHA1. The handshake's integrity stops a forced downgrade, so a peer has to choose them. | An allow-list that callers may only narrow. | decided |
+| T1 | Low | C | Weak and legacy suites are offered: CCM_8, and CBC with HMAC-SHA1. The handshake's integrity stops a forced downgrade, so a peer has to choose them. | An allow-list that callers may only narrow. | fixed in 0.2.0 |
 | T6 | Low | H | The vendored C is built at `-O3` in release, where Mbed TLS recommends `-O2` for its constant-time code. | Ask kama (KTLS-4); state `-O3` meanwhile. | decided |
 | T7 | Low | E | What crosses into kama is not wiped: exporter values, key-log strings, plaintext. | Document now; area E designs the wiping, for the maintainer's review. | decided |
 | T9 | Low | K | There is no `SECURITY.md`. | Write it (TRIAGE §6.4). | open |
@@ -64,7 +64,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 | T13 | Low | A | An idle session holds about 97 KB, and about 130 KB after a full record each way, so many idle connections cost a server more memory than they need to. | Release this package's staging when idle, with S-1 and S-2, before 1.0. Mbed TLS's buffers go upstream first. | decided |
 | T4 | Info | C | No post-quantum key exchange. | Upstream, with a deadline. | decided |
 | T5 | Info | — | No OCSP stapling, certificate compression, ECH, EdDSA certificates or post-handshake auth. | Known differences. | decided |
-| T14 | Info | C | ChaCha20 is offered first even where AES runs in hardware. | T1's list takes its order from the CPU. A server follows its client's order under TLS 1.2 too. | decided (0.2.0) |
+| T14 | Info | C | ChaCha20 is offered first even where AES runs in hardware. | T1's list takes its order from the CPU. A server follows its client's order under TLS 1.2 too. | fixed in 0.2.0 |
 | T15 | Info | K | A certificate's failures have no exported names, and a wrong name is described as a CN mismatch. | Exported constants, and ktls's own words, with S-13. | decided (0.2.0) |
 | T8 | Info | G, K | 46 of 53 public methods are `unsafe fn`. That is not an API question, since kama's `unsafe` marks the body. | Shrink the trusted region in area G. | decided |
 
@@ -334,7 +334,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - `ktls_accept_ticket` keeps its own refusal of a TLS 1.3 ticket in a TLS 1.2 handshake, now that Mbed TLS has one too.
   - No test sends a ktls server through a HelloRetryRequest. It was checked by hand on 2026-12-26 with OpenSSL 4.1.0's
     `s_client`, against a server with two identities and tickets: the right identity by SNI, a resumption, a second
-    group, and no SNI all worked. T1's group setter (0.2.0) makes an automated one possible.
+    group, and no SNI all worked. Since 0.2.0 `algorithms_test` makes the first two, and the fuzz seeds hold two more.
 - **The watch:** `.github/workflows/mbedtls-watch.yml` runs `tools/vendor-mbedtls.sh --check` daily.
 - **State:** fixed in 0.1.10 (not yet published). Underscores again in 0.2.0.
 
@@ -373,7 +373,9 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   2026-12-27).
 - **Regression test:** `algorithms_test` reads the groups in a default ClientHello. A raw client that offers only
   ffdhe8192 is refused.
-- **State:** open. Fixed by T1, in 0.2.0.
+  - By hand, 2026-12-27, on the fix: `s_client -groups ffdhe8192` is refused after 0.03 ms of the server's CPU, and
+    `-groups ffdhe2048:P-521` completes on P-521 through a HelloRetryRequest.
+- **State:** fixed in 0.2.0.
 
 ### Upstream issues to assess
 

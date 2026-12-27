@@ -29,6 +29,7 @@ size_t ktls_strlen(const uint8_t *s);
 #define KTLS_TRUNCATED   (-7)  /* the transport ended without close_notify: a truncation, not an orderly end */
 #define KTLS_ERR_KEY_MISMATCH (-8)  /* the private key does not pair with the certificate */
 #define KTLS_ERR_SYSTEM_STORE (-9)  /* Windows: the certificate store could not be read, or holds no usable root */
+#define KTLS_ERR_NO_VERSION   (-10) /* the suites and signature algorithms allowed fit no protocol version allowed */
 
 /* ---- configuration: one per role, shared by every session made from it ---------------------------------
    Reference-counted with an atomic count, so a configuration (and Mbed TLS's ssl_config inside it, which is
@@ -71,6 +72,20 @@ int32_t ktls_config_identity_pem(ktls_config *c, const uint8_t *cert, size_t cer
                                  const uint8_t *key, size_t key_len, const uint8_t *password, size_t password_len);
 int32_t ktls_config_alpn(ktls_config *c, const uint8_t *protocol, size_t len);   /* append one, in preference order */
 int32_t ktls_config_versions(ktls_config *c, int32_t min, int32_t max);         /* 0x0303 TLS 1.2, 0x0304 TLS 1.3 */
+/* What a session may negotiate: cipher suites, key exchange groups and signature algorithms, by IANA code point. ktls has
+   one list of each, which is the default (src/algorithms.kama names them all). A setter keeps the part of that list
+   `only` names, in the list's own order. An empty `only`, or a value not on the list, is KTLS_ERR_INPUT and changes
+   nothing; a second call replaces the first. A version the lists leave nothing for is not offered, and a configuration
+   left with none makes no session (KTLS_ERR_NO_VERSION).
+   Under TLS 1.2 the groups also limit the curve of the peer's certificate. The signature algorithms are the
+   handshake's; the signatures inside a certificate chain stay under Mbed TLS's default certificate profile. */
+int32_t ktls_config_suites(ktls_config *c, const uint16_t *only, size_t n);
+int32_t ktls_config_groups(ktls_config *c, const uint16_t *only, size_t n);
+int32_t ktls_config_sig_algs(ktls_config *c, const uint16_t *only, size_t n);
+/* 1 when this CPU runs AES-GCM in hardware, so a configuration puts it before ChaCha20-Poly1305; else 0. And the whole
+   suite list in either order: how many there are, with up to cap of them in buf. The tests call both. */
+int32_t ktls_aes_fast(void);
+size_t ktls_suite_order(int32_t aes_fast, uint16_t *buf, size_t cap);
 /* Session resumption, TLS 1.3 only, and only with a fresh (EC)DHE. A server issues tickets it accepts for `seconds`,
    sealed under in-memory keys it replaces as often; it then asks for no client certificate, since a resumed session
    carries none (KTLS_ERR_INPUT, whichever is set first). A client keeps the tickets a server sends and offers none

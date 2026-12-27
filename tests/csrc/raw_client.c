@@ -1,5 +1,6 @@
 /* A raw Mbed TLS client, run against a ktls server session in memory, for ClientHellos the package's own client never
-   sends: a TLS 1.3 ticket offered in a TLS 1.2 handshake, and a TLS 1.2 client asking for a ticket. The client reads
+   sends: a TLS 1.3 ticket offered in a TLS 1.2 handshake, a TLS 1.2 client asking for a ticket, and suites and groups
+   that ktls does not have. The client reads
    the server's output buffer and feeds its input buffer through ktls.h, as kama's TlsStream does. Built for every
    target (tests/kama.json). */
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS   /* a session's version and ticket length */
@@ -138,4 +139,56 @@ int32_t ktls_test_raw_tls12_ticket(const char *cert, const char *key)
     mbedtls_ssl_config_free(&conf);
     ktls_config_release(c);
     return result;
+}
+
+int32_t ktls_test_raw_offer(const char *cert, const char *key, int32_t tls13, const uint16_t *suites, size_t n, int32_t group)
+{
+    int list[16];
+    uint16_t groups[2] = { (uint16_t)group, MBEDTLS_SSL_IANA_TLS_GROUP_NONE };
+    if (n >= sizeof list / sizeof list[0]) return -10;
+    for (size_t i = 0; i < n; i++) list[i] = suites[i];
+    list[n] = 0;
+    mbedtls_ssl_protocol_version version = tls13 ? MBEDTLS_SSL_VERSION_TLS1_3 : MBEDTLS_SSL_VERSION_TLS1_2;
+    ktls_config *c = raw_server(cert, key);
+    if (c == NULL) return -10;
+    mbedtls_ssl_config conf;
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_init(&ssl);
+    int32_t result = -11;
+    if (raw_client_conf(&conf, version, version) == 0) {
+        if (n > 0) mbedtls_ssl_conf_ciphersuites(&conf, list);
+        if (group != 0) mbedtls_ssl_conf_groups(&conf, groups);
+        if (mbedtls_ssl_setup(&ssl, &conf) == 0 && mbedtls_ssl_set_hostname(&ssl, "localhost") == 0) {
+            result = raw_connect(c, &ssl, NULL);
+            if (result == 0) result = mbedtls_ssl_get_ciphersuite_id_from_ssl(&ssl);
+            else if (result == 2) result = 0;
+        }
+    }
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    ktls_config_release(c);
+    return result;
+}
+
+int32_t ktls_test_raw_refusals(void)
+{
+    static const uint16_t cbc[] = { MBEDTLS_TLS1_3_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA };
+    static const uint16_t ccm8[] = { MBEDTLS_TLS1_3_AES_128_CCM_8_SHA256 };
+    static const uint16_t ffdhe[] = { MBEDTLS_SSL_IANA_TLS_GROUP_X25519, MBEDTLS_SSL_IANA_TLS_GROUP_FFDHE2048 };
+    static const uint16_t brainpool[] = { MBEDTLS_SSL_IANA_TLS_GROUP_BP256R1 };
+    static const uint16_t sha1[] = { MBEDTLS_TLS1_3_SIG_ECDSA_SECP256R1_SHA256, 0x0201 };   /* rsa_pkcs1_sha1 */
+    static const uint16_t zero[] = { 0 };
+    ktls_config *c = ktls_config_new(0);
+    if (c == NULL) return -1;
+    int32_t wrong = 0;
+    if (ktls_config_suites(c, cbc, 2) != KTLS_ERR_INPUT) wrong |= 1;
+    if (ktls_config_suites(c, ccm8, 1) != KTLS_ERR_INPUT) wrong |= 2;
+    if (ktls_config_groups(c, ffdhe, 2) != KTLS_ERR_INPUT) wrong |= 4;
+    if (ktls_config_groups(c, brainpool, 1) != KTLS_ERR_INPUT) wrong |= 8;
+    if (ktls_config_sig_algs(c, sha1, 2) != KTLS_ERR_INPUT) wrong |= 16;
+    if (ktls_config_suites(c, zero, 1) != KTLS_ERR_INPUT || ktls_config_groups(c, zero, 1) != KTLS_ERR_INPUT ||
+        ktls_config_sig_algs(c, zero, 1) != KTLS_ERR_INPUT) wrong |= 32;
+    ktls_config_release(c);
+    return wrong;
 }

@@ -93,6 +93,11 @@ From the ROADMAP's "On the Mac, next":
       - TLS 1.2: ECDHE-ECDSA and ECDHE-RSA with AES-GCM or ChaCha20-Poly1305.
     - A setter chooses a subset of that list, and of the groups and signature algorithms. It never adds CBC or
       CCM-8 back.
+  - **Done in 0.2.0:** `TlsConfig.cipherSuites`, `groups` and `signatureAlgorithms`, each taking `only:` from the lists in
+    `csrc/ktls.c`.
+    - The groups are X25519, P-256, P-384, X448 and P-521 (the maintainer, 2026-12-27; SECURITY_AUDIT.md S-17).
+    - The signature algorithms are Mbed TLS's nine, written out, so an upgrade cannot lengthen the list.
+    - A version that the lists leave nothing for is not offered. A configuration left with none makes no session (-10).
 - **T2. A peer's TLS 1.3 KeyUpdate ends the connection, and ktls cannot send one.**
   - `ssl_tls13_handle_hs_message_post_handshake` (`library/ssl_msg.c`) accepts a NewSessionTicket to a client and
     "Fail[s] in all other cases" with `MBEDTLS_ERR_SSL_UNEXPECTED_MESSAGE`.
@@ -286,6 +291,8 @@ From the ROADMAP's "On the Mac, next":
     (`mbedtls_ssl_conf_preference_order`). After T1 every suite on the list is strong, and the client knows whether its
     own AES is fast.
   - **Tests:** the suite negotiated matches what the detection says, and both orders hold the same suites.
+  - **Done in 0.2.0.** Measured 2026-12-27 on Apple silicon, 256 MiB over loopback between two ktls ends, release build:
+    219 to 328 ms, against 435 to 459 ms with the old client's order.
 - **T15. A rejected certificate's reasons have no names, and the text for a wrong name is wrong.**
   - `TlsError::Certificate(flags, reasons)` carries Mbed TLS's bits, and only `BADCERT_NO_CRL` is exported. The package's
     own tests spell out four others (`handshake_test.kama`, `revocation_test.kama`).
@@ -329,7 +336,7 @@ offers.
 | Raw public keys | no | no | yes (0.23.16) | no | opt-in (3.2) | yes (2026-04) |
 | Caller's verification hook | no | yes (`mbedtls_ssl_set_verify`) | `ServerCertVerifier` | `VerifyConnection` | verify callbacks | `custom_verify` |
 | Choice per handshake | certificate by SNI | `conf_cert_cb`, SNI callback | `ResolvesServerCert`, `Acceptor` | `GetCertificate`, `GetConfigForClient` | `cert_cb`, ClientHello callback | `select_certificate_cb`, credentials |
-| Suites, groups, sigalgs configurable | versions only | yes | yes | TLS 1.2 suites and groups; no sigalgs | yes | yes, TLS 1.3 suites since 2026-08 |
+| Suites, groups, sigalgs configurable | yes, to narrow (0.2.0) | yes | yes | TLS 1.2 suites and groups; no sigalgs | yes | yes, TLS 1.3 suites since 2026-08 |
 | Name constraints enforced | **no** | **no** | yes (webpki) | yes | yes | yes |
 | Hostname falls back to the CN | yes, when no SAN | yes | no | no | no, by default (4.1) | unconfirmed |
 | CRLs | yes, Listed / Complete | yes | opt-in | no revocation at all | opt-in | opt-in |

@@ -64,6 +64,29 @@ A resumed session always runs a fresh (EC)DHE key exchange, and 0-RTT data is ne
 lives in memory only and is used once. TLS 1.2 does not resume, and a server that asks for client certificates issues
 no tickets, since a resumed session carries none.
 
+**What it negotiates:**
+
+| | |
+|---|---|
+| Versions | TLS 1.3, TLS 1.2 |
+| Cipher suites | AES-256-GCM, AES-128-GCM and ChaCha20-Poly1305; under TLS 1.2 with ECDHE only |
+| Key exchange groups | X25519, P-256, P-384, X448, P-521 |
+| Signature algorithms | ECDSA with P-256, P-384 or P-521; RSA-PSS and RSA PKCS#1 v1.5; all with SHA-256 or better |
+
+A client puts AES-GCM first when the CPU runs AES in hardware, and ChaCha20-Poly1305 first when it does not. A server
+takes the client's first choice. A configuration can narrow each list, and never add to one:
+
+```kama
+DynamicArray<CipherSuite> suites = DynamicArray.empty();
+suites.add(item: CipherSuite::Tls13Aes256Gcm);
+suites.add(item: CipherSuite::Tls12EcdheRsaAes256Gcm);
+config.cipherSuites(only: suites.view());        // and groups(only:), signatureAlgorithms(only:), versions(min:, max:)
+```
+
+- A protocol version that the lists leave nothing for is not offered. If they leave no version at all, no stream starts.
+- Under TLS 1.2, `groups` also limits the curve of the peer's certificate key, so keep P-256 for an ECDSA certificate on it.
+- `signatureAlgorithms` covers the handshake. A certificate's own signature must use SHA-256 or better.
+
 A failed handshake says why as data: `TlsError::Certificate(flags, reasons)` names every check the peer's
 certificate failed ("The certificate validity has expired", "The certificate Common Name (CN) does not match…").
 A read or write that fails in the TLS engine rather than the transport answers an `Other` `IoError`, and
