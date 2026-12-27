@@ -1,5 +1,6 @@
 /* The C @kama/tls writes itself. See ktls.h for the model: Mbed TLS reads and writes memory buffers, and kama
-   moves the bytes. Nothing here allocates on the hot path except to grow those two buffers. */
+   moves the bytes. Nothing here allocates on the hot path but those two buffers, which a session has only while they hold
+   bytes (ktls_buffer_settle). */
 
 /* The RFC 5929 end-point hash needs the certificate's signature hash, which Mbed TLS 4 keeps in a private
    field, and whether a server asked for a client certificate, or a handshake resumed a session, is known only to
@@ -1016,11 +1017,6 @@ typedef struct {
     size_t cap;
 } ktls_buffer;
 
-/* What a buffer starts at: one whole record, with its header, tag and padding. src/stream.kama reads the transport in
-   pieces of the same size (CHUNK), so neither a record nor such a piece makes a buffer grow. */
-#define KTLS_CHUNK 17408
-_Static_assert(KTLS_CHUNK >= MBEDTLS_SSL_IN_BUFFER_LEN && KTLS_CHUNK >= MBEDTLS_SSL_OUT_BUFFER_LEN, "KTLS_CHUNK holds a whole record");
-
 struct ktls_session {
     mbedtls_ssl_context ssl;
     ktls_config *config;
@@ -1206,7 +1202,7 @@ static int ktls_accept_ticket(void *p, mbedtls_ssl_session *session, unsigned ch
     return rc;
 }
 
-/* Every block a buffer gives back is wiped first. The key-log buffer holds secrets (SECURITY_AUDIT.md S-1). */
+/* The block is wiped before it is freed: the key-log buffer holds secrets (SECURITY_AUDIT.md S-1). */
 static void ktls_buffer_free(ktls_buffer *b)
 {
     if (b->data != NULL) { mbedtls_platform_zeroize(b->data, b->cap); free(b->data); }
@@ -1214,32 +1210,46 @@ static void ktls_buffer_free(ktls_buffer *b)
     b->start = b->end = b->cap = 0;
 }
 
-/* Add len bytes, or answer -1 with the buffer as it was: no memory, or a size that does not fit (S-2). It grows into a new
-   block rather than by realloc, which would free the old one with its bytes still in it. */
+/* `in` and `out` hold a block only while they hold bytes, so a session at rest has neither. This one is not wiped: what it
+   held crosses the wire as it is. */
+static void ktls_buffer_settle(ktls_buffer *b)
+{
+    if (b->start != b->end) return;
+    free(b->data);
+    b->data = NULL;
+    b->start = b->end = b->cap = 0;
+}
+
+/* Make room for len bytes after the end, or answer -1 with the buffer as it was: no memory, or a size that does not fit
+   (S-2). A first block is as large as it has to be, which for one record is the record. After that it at least doubles, so a
+   flight of many is not copied once for each. It grows into a new block rather than by realloc, which would free the old
+   one with its bytes still in it. */
+static int ktls_buffer_reserve(ktls_buffer *b, size_t len)
+{
+    if (len <= b->cap - b->end) return 0;
+    size_t held = b->end - b->start;
+    if (len > SIZE_MAX - held) return -1;
+    if (held + len <= b->cap) {   /* what has been read makes the room */
+        memmove(b->data, b->data + b->start, held);
+    } else {
+        size_t cap = held + len;
+        if (b->cap <= SIZE_MAX / 2 && cap < 2 * b->cap) cap = 2 * b->cap;
+        uint8_t *grown = malloc(cap);
+        if (grown == NULL) return -1;
+        if (held > 0) memcpy(grown, b->data + b->start, held);
+        ktls_buffer_free(b);
+        b->data = grown;
+        b->cap = cap;
+    }
+    b->start = 0;
+    b->end = held;
+    return 0;
+}
+
 static int ktls_buffer_append(ktls_buffer *b, const uint8_t *src, size_t len)
 {
     if (len == 0) return 0;
-    if (len > b->cap - b->end) {
-        size_t held = b->end - b->start;
-        if (len > SIZE_MAX - held) return -1;
-        if (held + len <= b->cap) {   /* what has been read makes the room */
-            memmove(b->data, b->data + b->start, held);
-        } else {
-            size_t cap = b->cap != 0 ? b->cap : KTLS_CHUNK;
-            while (cap < held + len) {
-                if (cap > SIZE_MAX / 2) return -1;
-                cap *= 2;
-            }
-            uint8_t *grown = malloc(cap);
-            if (grown == NULL) return -1;
-            if (held > 0) memcpy(grown, b->data + b->start, held);
-            ktls_buffer_free(b);
-            b->data = grown;
-            b->cap = cap;
-        }
-        b->start = 0;
-        b->end = held;
-    }
+    if (ktls_buffer_reserve(b, len) != 0) return -1;
     memcpy(b->data + b->end, src, len);
     b->end += len;
     return 0;
@@ -1260,7 +1270,7 @@ static int ktls_bio_recv(void *ctx, unsigned char *buf, size_t len)
     size_t n = avail < len ? avail : len;
     memcpy(buf, s->in.data + s->in.start, n);
     s->in.start += n;
-    if (s->in.start == s->in.end) s->in.start = s->in.end = 0;
+    ktls_buffer_settle(&s->in);
     return (int)n;
 }
 
@@ -1343,29 +1353,33 @@ void ktls_session_free(ktls_session *s)
     free(s);
 }
 
-int32_t ktls_feed(ktls_session *s, const uint8_t *buf, size_t len)
+uint8_t *ktls_in_room(ktls_session *s, size_t n)
 {
-    return ktls_buffer_append(&s->in, buf, len) == 0 ? 0 : KTLS_ERR_NOMEM;
+    return n > 0 && ktls_buffer_reserve(&s->in, n) == 0 ? s->in.data + s->in.end : NULL;
+}
+
+int32_t ktls_in_added(ktls_session *s, size_t n)
+{
+    int fits = n <= s->in.cap - s->in.end;
+    if (fits) s->in.end += n;
+    ktls_buffer_settle(&s->in);
+    return fits ? 0 : KTLS_ERR_INPUT;
 }
 
 void ktls_feed_eof(ktls_session *s) { s->eof = 1; }
 
 size_t ktls_out_pending(const ktls_session *s) { return s->out.end - s->out.start; }
 
-size_t ktls_out_peek(const ktls_session *s, uint8_t *buf, size_t cap)
-{
-    size_t n = s->out.end - s->out.start;
-    if (n > cap) n = cap;
-    if (n > 0) memcpy(buf, s->out.data + s->out.start, n);
-    return n;
-}
+const uint8_t *ktls_out_data(const ktls_session *s) { return s->out.data != NULL ? s->out.data + s->out.start : NULL; }
 
 void ktls_out_consume(ktls_session *s, size_t n)
 {
     size_t pending = s->out.end - s->out.start;
     s->out.start += n < pending ? n : pending;
-    if (s->out.start == s->out.end) s->out.start = s->out.end = 0;
+    ktls_buffer_settle(&s->out);
 }
+
+size_t ktls_staging(const ktls_session *s) { return s->in.cap + s->out.cap + s->keylog.cap; }
 
 /* Whether the handshake so far resumes a session: under TLS 1.3 a PSK key exchange (any, so that a pure-PSK one could
    not pass for a full handshake), under TLS 1.2 Mbed TLS's resume flag, which a client clears when the server does
@@ -1945,7 +1959,8 @@ int32_t ktls_protocol(const ktls_session *s)
 
 /* Every code src/stream.kama and src/config.kama spell as a literal, pinned here: an upgrade that changed
    one fails to compile with the name, rather than misreading an error at run time. */
-_Static_assert(KTLS_WANT_READ == -1 && KTLS_CLOSED == -2 && KTLS_TRUNCATED == -7, "stream.kama WANT_READ / CLOSED / TRUNCATED");
+_Static_assert(17408 >= MBEDTLS_SSL_IN_BUFFER_LEN, "stream.kama CHUNK: a whole record, with its header, tag and padding");
+_Static_assert(KTLS_WANT_READ == -1 && KTLS_CLOSED == -2 && KTLS_ERR_NOMEM == -3 && KTLS_TRUNCATED == -7, "stream.kama WANT_READ / CLOSED / NO_MEMORY / TRUNCATED");
 _Static_assert(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED == -9984, "stream.kama CERT_VERIFY_FAILED");
 _Static_assert(MBEDTLS_ERR_SSL_BAD_CERTIFICATE == -31232, "stream.kama BAD_CERTIFICATE");
 _Static_assert(MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE == -30592, "stream.kama FATAL_ALERT");

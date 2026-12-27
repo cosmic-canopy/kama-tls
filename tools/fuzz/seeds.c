@@ -39,7 +39,7 @@ typedef struct {
 static void fuzz_carry(void *ctx, const uint8_t *buf, size_t len)
 {
     fuzz_wire *w = ctx;
-    if (ktls_feed(w->to, buf, len) != 0) abort();
+    fuzz_feed(w->to, buf, len);
     fuzz_append(w->record, buf, len);
 }
 

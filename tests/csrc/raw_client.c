@@ -13,13 +13,18 @@
 
 static int raw_send(void *ctx, const unsigned char *buf, size_t len)
 {
-    return ktls_feed(ctx, buf, len) == 0 ? (int)len : MBEDTLS_ERR_SSL_ALLOC_FAILED;
+    uint8_t *at = ktls_in_room(ctx, len);
+    if (at == NULL) return MBEDTLS_ERR_SSL_ALLOC_FAILED;
+    memcpy(at, buf, len);
+    return ktls_in_added(ctx, len) == 0 ? (int)len : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 
 static int raw_recv(void *ctx, unsigned char *buf, size_t len)
 {
-    size_t n = ktls_out_peek(ctx, buf, len);
+    size_t n = ktls_out_pending(ctx);
     if (n == 0) return MBEDTLS_ERR_SSL_WANT_READ;
+    if (n > len) n = len;
+    memcpy(buf, ktls_out_data(ctx), n);
     ktls_out_consume(ctx, n);
     return (int)n;
 }

@@ -3,8 +3,8 @@
 /* The C @kama/tls writes itself: glue only. The TLS is Mbed TLS's, reached through these functions, so
    kama never spells an Mbed TLS struct and never owns a pointer into one.
 
-   The engine never touches a socket. A session reads ciphertext from an inbound buffer the caller FEEDS,
-   and writes ciphertext to an outbound buffer the caller DRAINS (peek, then consume what was really sent).
+   The engine never touches a socket. A session reads ciphertext from an inbound buffer the caller FILLS (room, then how
+   many came), and writes ciphertext to an outbound buffer the caller DRAINS (its bytes, then how many were sent).
    That is the whole I/O model: kama moves those bytes over whatever stream it likes. */
 #include <stddef.h>
 #include <stdint.h>
@@ -123,11 +123,21 @@ typedef struct ktls_ticket ktls_ticket;
 ktls_session *ktls_session_new(ktls_config *c, const char *server_name, int32_t *err);
 void ktls_session_free(ktls_session *s);
 
-int32_t ktls_feed(ktls_session *s, const uint8_t *buf, size_t len);   /* ciphertext from the peer */
-void ktls_feed_eof(ktls_session *s);                                   /* the transport reached end of stream */
-size_t ktls_out_pending(const ktls_session *s);                        /* ciphertext waiting to be sent */
-size_t ktls_out_peek(const ktls_session *s, uint8_t *buf, size_t cap); /* copy up to cap, oldest first */
-void ktls_out_consume(ktls_session *s, size_t n);                      /* drop n bytes that were sent */
+/* The transport reads into the session's memory and writes from it. A session has that memory only while it holds bytes, or
+   while the transport is reading into it, so an idle one has none.
+   ktls_in_room is where the next n bytes from the peer go, n more than 0, or NULL for no memory. ktls_in_added says how many
+   came: 0 when none did, which is how the room is given back, and KTLS_ERR_INPUT, taking none, for more than there was room
+   for. Nothing else may be asked of the session in between.
+   ktls_out_data is the ciphertext to send, oldest first and ktls_out_pending bytes of it, until the next call on the
+   session; ktls_out_consume drops the first n, which were sent.
+   ktls_staging is the memory all of this takes now, with the key-log lines not yet taken. */
+uint8_t *ktls_in_room(ktls_session *s, size_t n);
+int32_t ktls_in_added(ktls_session *s, size_t n);
+void ktls_feed_eof(ktls_session *s);   /* the transport reached end of stream */
+size_t ktls_out_pending(const ktls_session *s);
+const uint8_t *ktls_out_data(const ktls_session *s);
+void ktls_out_consume(ktls_session *s, size_t n);
+size_t ktls_staging(const ktls_session *s);
 
 int32_t ktls_handshake(ktls_session *s);                            /* KTLS_OK, KTLS_WANT_READ, or an error */
 int32_t ktls_read(ktls_session *s, uint8_t *buf, size_t cap);       /* > 0 bytes, KTLS_WANT_READ, KTLS_CLOSED,

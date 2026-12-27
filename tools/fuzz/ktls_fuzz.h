@@ -30,6 +30,9 @@ const char *fuzz_client_name(int variant);   /* the server name a client variant
 int fuzz_client_keylog(int variant);
 int fuzz_server_keylog(int variant);
 
+/* Ciphertext from the peer, as the transport puts it into the session's memory. */
+void fuzz_feed(ktls_session *s, const uint8_t *data, size_t n);
+
 /* One end of a connection. fuzz_step drains its output into `sink`, steps the handshake, and once it is done
    exchanges "ping" and "pong" and closes, reading only while the engine takes bytes, so input bounds it. */
 typedef void (*fuzz_sink)(void *ctx, const uint8_t *buf, size_t len);

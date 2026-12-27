@@ -42,7 +42,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t at = 0;
     do {
         size_t n = chunk == 0 || size - at < chunk ? size - at : chunk;
-        if (n > 0 && ktls_feed(s, data + at, n) != 0) abort();
+        fuzz_feed(s, data + at, n);
         at += n;
         fuzz_step(&side, NULL, NULL);
     } while (at < size);

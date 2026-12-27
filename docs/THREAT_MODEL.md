@@ -69,8 +69,8 @@ Each attacker is listed with what they control and what they would gain.
 ## 3. Trust boundaries
 
 - **kama ↔ C.**
-  - 66 `extern fn`s:
-    - `src/stream.kama` 33;
+  - 67 `extern fn`s:
+    - `src/stream.kama` 34;
     - `src/config.kama` 22;
     - `src/certificate.kama` 5;
     - `src/tls.kama` 5;
@@ -78,6 +78,9 @@ Each attacker is listed with what they control and what they would gain.
 
     Each is spelled from `csrc/ktls.h`, and kama emits no prototype of its own (`AGENTS.package.md`).
   - What crosses: opaque handles; a caller's buffer as a pointer and a length; C strings; `int32` codes.
+  - The transport reads into the session's memory and writes from it, through a view that lasts one call. What it says it
+    read is checked against the room it had (S-21). The room is not cleared first, so a transport could read what the heap
+    last held there. It is code in the caller's process.
   - The rules:
     - const-ness as the header says;
     - sizes as `usize`;

@@ -1,0 +1,321 @@
+// What a session holds to move bytes: the C session's buffers for ciphertext in and out. A session at rest has neither, so a
+// server's memory follows the connections that are moving bytes, not the ones that are open.
+// Every case runs under TLS 1.2 and TLS 1.3, over std's in-memory pair, whose capacity says how much of a record arrives.
+import { std::io::IoError, std::io::IoErrorKind, std::net::ReliableStream, std::net::MemoryStream, std::net::MemoryStreamPair,
+         std::net::MemoryStreamEnds, std::collections::View, std::collections::ConstView, std::collections::FixedArray,
+         std::collections::DynamicArray,
+         tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::TlsVersion, tls::Verify, tls::Progress,
+         tls_tests::check, tls_tests::fail, tls_tests::serverConfig, tls_tests::clientConfig };
+export { stagingTests };
+
+extern "ktls.h";
+extern fn usize ktls_staging(UnsafePtr s);
+
+comptime isize LARGE = 20000;     // more than any record carries, so one write of it makes a full record
+comptime isize CHUNK = 17408;     // what a stream reads of the transport at a time: a whole record and its overhead
+
+// An in-memory end that notes what its session holds each time it is asked for bytes: over a blocking transport, that is
+// what the session holds while it waits.
+type resource Watched implements ReliableStream {
+    MemoryStream inner;
+    UnsafePtr session = null;
+    isize atRead = -1;
+    bool boasts = false;
+    public ctor make(MemoryStream inner) { this.inner = give inner; }
+    public unsafe fn void watch(UnsafePtr session) { this.session = session; }
+    // What the C session held at the last read, -1 before one.
+    public const fn isize heldAtRead() { return this.atRead; }
+    // From here on, a read says it brought one byte more than there was room for.
+    public fn void boast() { this.boasts = true; }
+    public unsafe fn Result<isize, IoError> read(View<uint8> into) {
+        if (this.boasts) { return Result::Ok(value: into.length() + 1); }
+        if (this.session != null) { this.atRead = cast<isize>(ktls_staging(s: this.session)); }
+        return this.inner.read(into: into);
+    }
+    public fn Result<isize, IoError> write(ConstView<uint8> bytes) { return this.inner.write(bytes: bytes); }
+    public fn Result<Unit, IoError> flush() { return this.inner.flush(); }
+    public fn Result<Unit, IoError> setNonBlocking(bool on) { return this.inner.setNonBlocking(on: on); }
+}
+
+// The one place that reaches a stream's C session (TlsStream's `friend` grant).
+type resource Staging {
+    public static unsafe fn isize of(ref TlsStream<Watched> t) { return cast<isize>(ktls_staging(s: t.session)); }
+    public static unsafe fn void watch(ref TlsStream<Watched> t) { UnsafePtr s = t.session; t.innerRefMut().watch(session: s); }
+}
+
+fn TlsConfig sideConfig(bool server, TlsVersion version) {
+    string crt = "server.crt"; string key = "server.key"; string ca = "ca.crt";
+    Result<TlsConfig, TlsError> made = server ? serverConfig(certName: crt, keyName: key) : clientConfig(mode: Verify::Full, caName: ca);
+    TlsConfig c = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "staging: a configuration"); };
+    Result<Unit, TlsError> pin = c.versions(min: version, max: version);
+    bool pinned = match (give pin) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!pinned) { return fail::<TlsConfig>(msg: "staging: a version"); }
+    return give c;
+}
+
+type resource Pair {
+    TlsStream<Watched> client;
+    TlsStream<Watched> server;
+    public ctor make(TlsStream<Watched> client, TlsStream<Watched> server) { this.client = give client; this.server = give server; }
+    public fn ref TlsStream<Watched> c() { return this.client; }
+    public fn ref TlsStream<Watched> s() { return this.server; }
+}
+
+// A client and a server that have not begun their handshake, `capacity` bytes of transport each way.
+fn Pair openPair(TlsVersion version, isize capacity) {
+    MemoryStreamPair wires = MemoryStreamPair.open(capacity: capacity);
+    MemoryStreamEnds ends = give wires.split();
+    match (give ends) {
+        case Ends(first: a, second: b): {
+            TlsConfig cc = sideConfig(server: false, version: version);
+            TlsConfig sc = sideConfig(server: true, version: version);
+            string localhost = "localhost";
+            Watched wa = Watched.make(inner: give a);
+            Watched wb = Watched.make(inner: give b);
+            Result<TlsStream<Watched>, TlsError> cs = TlsStream::<Watched>.client(inner: give wa, config: cc, serverName: localhost);
+            Result<TlsStream<Watched>, TlsError> ss = TlsStream::<Watched>.server(inner: give wb, config: sc);
+            TlsStream<Watched> c = match (give cs) { case Ok(value: x): give x; case Err(error: e): fail::<TlsStream<Watched>>(msg: "staging: a client"); };
+            TlsStream<Watched> s = match (give ss) { case Ok(value: x): give x; case Err(error: e): fail::<TlsStream<Watched>>(msg: "staging: a server"); };
+            Staging::watch(t: ref c);
+            Staging::watch(t: ref s);
+            return Pair.make(client: give c, server: give s);
+        }
+    };
+}
+
+fn bool stepped(ref TlsStream<Watched> t) {
+    Result<Progress, TlsError> r = t.handshake();
+    return match (give r) {
+        case Ok(value: p): match (p) { case Done: true; case _: false; };
+        case Err(error: e): fail::<bool>(msg: "staging: a handshake failed");
+    };
+}
+
+fn Pair readyPair(TlsVersion version, isize capacity) {
+    Pair p = openPair(version: version, capacity: capacity);
+    bool cd = false;
+    bool sd = false;
+    int32 turns = 0;
+    while (!(cd && sd)) {
+        if (turns == 1000) { return fail::<Pair>(msg: "staging: a handshake stalled"); }
+        if (!cd) { cd = stepped(t: ref p.c()); }
+        if (!sd) { sd = stepped(t: ref p.s()); }
+        turns = turns + 1;
+    }
+    return give p;
+}
+
+fn DynamicArray<uint8> pattern(isize n) {
+    DynamicArray<uint8> d = DynamicArray.withCapacity(capacity: n);
+    isize i = 0;
+    while (i < n) { d.add(item: truncate<uint8>(i * 31 + 7)); i = i + 1; }
+    return d;
+}
+
+// One write: the bytes taken, or -1.
+fn isize wrote(ref TlsStream<Watched> t, ConstView<uint8> bytes) {
+    Result<isize, IoError> w = t.write(bytes: bytes);
+    return match (w) { case Ok(value: n): n; case Err(error: e): -1; };
+}
+
+// One read of at most `max` bytes: how many arrived, -1 for WouldBlock, -2 for any other error, -3 for bytes that are not
+// the pattern from `at` on.
+fn isize readSome(ref TlsStream<Watched> t, isize max, isize at) {
+    FixedArray<uint8> buf = FixedArray.make(size: max);
+    Result<isize, IoError> r = t.read(into: buf.viewMut());
+    isize n = match (r) {
+        case Ok(value: k): k;
+        case Err(error: e): match (e.kind()) { case WouldBlock: -1; case _: -2; };
+    };
+    isize i = 0;
+    while (i < n) { if (buf[i] != truncate<uint8>((at + i) * 31 + 7)) { return -3; } i = i + 1; }
+    return n;
+}
+
+// Whether a write of LARGE bytes took one full record: 16384 bytes under TLS 1.2, and 16383 under TLS 1.3 in Mbed TLS 4.1.
+fn bool isFull(isize n) { return n >= 16383 && n <= 16384; }
+
+fn bool flushed(ref TlsStream<Watched> t) {
+    Result<Unit, IoError> r = t.flush();
+    return match (r) { case Ok(value: u): true; case Err(error: e): false; };
+}
+
+fn int32 holds(ref TlsStream<Watched> t, isize want, const ref string v, string what) {
+    isize got = Staging::of(t: ref t);
+    return check(ok: got == want, what: "staging: ${v}: ${what} (holds ${got}, not ${want})");
+}
+
+fn int32 handshakeCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    Pair p = openPair(version: version, capacity: 65536);
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a session made and not used");
+    bool early = stepped(t: ref p.s());
+    f = f + check(ok: !early, what: "staging: ${v}: a server with no client yet waits");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server waiting for a ClientHello");
+    early = stepped(t: ref p.c());
+    f = f + check(ok: !early, what: "staging: ${v}: a client that has said hello waits");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client waiting for a ServerHello");
+    Pair q = readyPair(version: version, capacity: 65536);
+    f = f + holds(t: ref q.c(), want: 0, v: v, what: "a client after its handshake");
+    f = f + holds(t: ref q.s(), want: 0, v: v, what: "a server after its handshake");
+    return f;
+}
+
+// A request and its answer, and neither side calls read again: a server that goes back to its poll, a pooled client.
+fn int32 messageCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    Pair p = readyPair(version: version, capacity: 65536);
+    DynamicArray<uint8> five = pattern(n: 5);
+    f = f + check(ok: wrote(t: ref p.c(), bytes: five.view()) == 5, what: "staging: ${v}: a request is sent");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client that sent a request");
+    f = f + check(ok: readSome(t: ref p.s(), max: 2, at: 0) == 2, what: "staging: ${v}: two bytes of the request");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server that read part of it");
+    f = f + check(ok: readSome(t: ref p.s(), max: 64, at: 2) == 3, what: "staging: ${v}: the other three");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server that read all of it");
+    f = f + check(ok: wrote(t: ref p.s(), bytes: five.view()) == 5, what: "staging: ${v}: an answer is sent");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server that answered");
+    f = f + check(ok: readSome(t: ref p.c(), max: 64, at: 0) == 5, what: "staging: ${v}: the answer arrives");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client that read the answer");
+    return f;
+}
+
+// A full record is no different, with no flush after it. A read that waits has the one buffer it reads into.
+fn int32 fullRecordCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    Pair p = readyPair(version: version, capacity: 65536);
+    DynamicArray<uint8> large = pattern(n: LARGE);
+    isize full = wrote(t: ref p.c(), bytes: large.view());
+    f = f + check(ok: isFull(n: full), what: "staging: ${v}: a full record is sent (${full})");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client that sent a full record");
+    f = f + check(ok: readSome(t: ref p.s(), max: LARGE, at: 0) == full, what: "staging: ${v}: the record arrives");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server that read a full record");
+    f = f + check(ok: wrote(t: ref p.s(), bytes: large.view()) == full, what: "staging: ${v}: a full record back");
+    f = f + check(ok: readSome(t: ref p.s(), max: 64, at: 0) == -1, what: "staging: ${v}: a read that finds nothing");
+    isize waiting = p.s().innerRef().heldAtRead();
+    f = f + check(ok: waiting == CHUNK, what: "staging: ${v}: a read waits with one buffer (${waiting})");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server whose read found nothing");
+    f = f + check(ok: readSome(t: ref p.c(), max: LARGE, at: 0) == full, what: "staging: ${v}: it arrives too");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client that read a full record");
+    return f;
+}
+
+// A transport that takes 1000 bytes at a time: the writer holds what is still to go, and nothing else, and the reader holds
+// nothing even in the middle of a record. Every byte still arrives.
+fn int32 piecesCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    Pair p = readyPair(version: version, capacity: 1000);
+    DynamicArray<uint8> large = pattern(n: LARGE);
+    isize full = wrote(t: ref p.c(), bytes: large.view());
+    f = f + check(ok: isFull(n: full), what: "staging: ${v}: a record the transport takes part of (${full})");
+    f = f + check(ok: p.c().hasPendingOutput(), what: "staging: ${v}: the rest is pending");
+    isize pending = Staging::of(t: ref p.c());
+    f = f + check(ok: pending > full && pending <= CHUNK, what: "staging: ${v}: a client with ciphertext pending holds that record (${pending})");
+    isize got = readSome(t: ref p.s(), max: LARGE, at: 0);
+    f = f + check(ok: got == -1, what: "staging: ${v}: part of a record is not an answer (${got})");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server with part of a record");
+    int32 turns = 0;
+    while (got == -1 && turns < 1000) {
+        bool all = flushed(t: ref p.c());
+        got = readSome(t: ref p.s(), max: LARGE, at: 0);
+        turns = turns + 1;
+    }
+    f = f + check(ok: got == full, what: "staging: ${v}: the record arrives whole (${got})");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server that read it in pieces");
+    f = f + check(ok: flushed(t: ref p.c()), what: "staging: ${v}: nothing is left to flush");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client whose pending ciphertext has gone");
+    return f;
+}
+
+// 256 KiB one way, in writes larger than a record: never more than one buffer a side, and none at the end.
+fn int32 bulkCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    Pair p = readyPair(version: version, capacity: 65536);
+    isize total = 262144 + 100;
+    DynamicArray<uint8> data = pattern(n: total);
+    isize sent = 0;
+    isize got = 0;
+    isize most = 0;
+    bool same = true;
+    int32 turns = 0;
+    while (got < total && turns < 100000) {
+        if (sent < total && !p.c().hasPendingOutput()) {
+            isize n = wrote(t: ref p.c(), bytes: data.view().slice(from: sent, count: total - sent));
+            if (n > 0) { sent = sent + n; } else { same = false; }
+        }
+        else if (sent == total || p.c().hasPendingOutput()) { bool all = flushed(t: ref p.c()); }
+        isize k = readSome(t: ref p.s(), max: 5000, at: got);
+        if (k > 0) { got = got + k; } else if (k != -1) { same = false; }
+        isize c = Staging::of(t: ref p.c());
+        isize s = Staging::of(t: ref p.s());
+        if (c > most) { most = c; }
+        if (s > most) { most = s; }
+        turns = turns + 1;
+    }
+    f = f + check(ok: got == total && same, what: "staging: ${v}: 256 KiB arrive intact (${got})");
+    f = f + check(ok: most <= CHUNK, what: "staging: ${v}: never more than one buffer a side (${most})");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client after a transfer");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server after a transfer");
+    return f;
+}
+
+// The key log is staging too, and a close from the peer ends a session's reads without ending the session.
+fn int32 endCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    Pair p = openPair(version: version, capacity: 65536);
+    p.c().logKeys();
+    bool cd = false;
+    bool sd = false;
+    int32 turns = 0;
+    while (!(cd && sd) && turns < 1000) {
+        if (!cd) { cd = stepped(t: ref p.c()); }
+        if (!sd) { sd = stepped(t: ref p.s()); }
+        turns = turns + 1;
+    }
+    f = f + check(ok: Staging::of(t: ref p.c()) > 0, what: "staging: ${v}: a client with key-log lines to take holds them");
+    DynamicArray<string> lines = p.c().takeKeyLog();
+    f = f + check(ok: lines.length() > 0, what: "staging: ${v}: there are key-log lines");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client whose key log was taken");
+    DynamicArray<uint8> large = pattern(n: LARGE);
+    f = f + check(ok: isFull(n: wrote(t: ref p.s(), bytes: large.view())), what: "staging: ${v}: a full record from the server");
+    Result<Unit, TlsError> closed = p.c().close();
+    bool sentIt = match (give closed) { case Ok(value: u): true; case Err(error: e): false; };
+    f = f + check(ok: sentIt, what: "staging: ${v}: close_notify is sent");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client that closed");
+    f = f + check(ok: readSome(t: ref p.s(), max: 64, at: 0) == 0, what: "staging: ${v}: the server reads the end");
+    f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server whose peer closed");
+    return f;
+}
+
+// A transport that says it brought more than it had room for is not believed: the bytes past the room are not the peer's.
+fn int32 boastCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    Pair p = readyPair(version: version, capacity: 65536);
+    p.c().innerRefMut().boast();
+    f = f + check(ok: readSome(t: ref p.c(), max: 64, at: 0) == -2, what: "staging: ${v}: a transport that boasts fails the read");
+    Optional<TlsError> why = p.c().tlsError();
+    int32 code = match (give why) {
+        case Some(value: e): match (e) { case Session(code: c, detail: d): c; case _: 0; };
+        case None: 0;
+    };
+    f = f + check(ok: code == -5, what: "staging: ${v}: and tlsError() says invalid argument (${code})");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client whose transport boasts");
+    return f;
+}
+
+fn int32 versionCases(TlsVersion version, const ref string v) {
+    int32 f = 0;
+    f = f + handshakeCases(version: version, v: v);
+    f = f + messageCases(version: version, v: v);
+    f = f + fullRecordCases(version: version, v: v);
+    f = f + piecesCases(version: version, v: v);
+    f = f + bulkCases(version: version, v: v);
+    f = f + endCases(version: version, v: v);
+    f = f + boastCases(version: version, v: v);
+    return f;
+}
+
+fn int32 stagingTests() {
+    string v12 = "TLS 1.2";
+    string v13 = "TLS 1.3";
+    return versionCases(version: TlsVersion::Tls12, v: v12) + versionCases(version: TlsVersion::Tls13, v: v13);
+}

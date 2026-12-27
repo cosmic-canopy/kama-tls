@@ -114,17 +114,61 @@ static int unit_holds(const ktls_buffer *b, size_t from, size_t n)
     return 1;
 }
 
-/* One whole record, the most TlsStream feeds at a time, fits what a buffer starts at. */
-static void record_fits(void)
+/* A block is no larger than what it is for, and at least doubles, so a flight of many records is not copied once for each. */
+static void sizes_follow(void)
 {
     ktls_buffer b = {0};
-    unit_check(unit_append(&b, 0, 100) == 0, "a small append");
-    size_t first = b.cap;
-    unit_check(first >= MBEDTLS_SSL_OUT_BUFFER_LEN && first >= MBEDTLS_SSL_IN_BUFFER_LEN, "it starts at a whole record");
-    b.start = b.end = 0;
-    unit_check(unit_append(&b, 0, 17408) == 0 && b.cap == first, "a chunk from the transport does not grow it");
+    unit_check(unit_append(&b, 0, 100) == 0 && b.cap == 100, "the first block is as large as it has to be");
+    unit_check(unit_append(&b, 100, 1) == 0 && b.cap == 200, "one byte more doubles it");
+    unit_check(unit_append(&b, 101, 5000) == 0 && b.cap == 5101, "and more than double is what is needed");
+    unit_check(unit_holds(&b, 0, 5101), "in order");
     ktls_buffer_free(&b);
     unit_check(b.data == NULL && b.cap == 0 && b.start == 0 && b.end == 0, "freeing it leaves nothing");
+}
+
+static int unit_empty(const ktls_buffer *b) { return b->data == NULL && b->cap == 0 && b->start == 0 && b->end == 0; }
+
+/* Bytes in: the block is there from the room being asked for until the engine has taken the last byte. */
+static void in_lives_while_it_holds(void)
+{
+    static ktls_session s;
+    uint8_t got[64];
+    unit_check(ktls_bio_recv(&s, got, 5) == MBEDTLS_ERR_SSL_WANT_READ && unit_empty(&s.in), "nothing yet");
+    uint8_t *at = ktls_in_room(&s, 50);
+    unit_check(at != NULL && ktls_staging(&s) == 50, "room for 50");
+    if (at == NULL) return;
+    for (size_t i = 0; i < 20; i++) at[i] = unit_byte(i);
+    unit_check(ktls_in_added(&s, 20) == 0 && unit_holds(&s.in, 0, 20), "20 came");
+    unit_check(ktls_bio_recv(&s, got, 5) == 5 && unit_holds(&s.in, 5, 15), "the engine takes 5");
+    at = ktls_in_room(&s, 50);
+    unit_check(at != NULL && unit_holds(&s.in, 5, 15), "room for 50 more leaves the 15");
+    unit_check(ktls_in_added(&s, 0) == 0 && unit_holds(&s.in, 5, 15), "and none coming does too");
+    unit_check(ktls_in_room(&s, 0) == NULL && ktls_in_room(&s, SIZE_MAX) == NULL && unit_holds(&s.in, 5, 15), "no room for nothing, or for more than there is");
+    unit_check(ktls_bio_recv(&s, got, 64) == 15 && got[0] == unit_byte(5) && got[14] == unit_byte(19), "the engine takes the rest");
+    unit_check(unit_empty(&s.in), "and the block is freed");
+    unit_check(ktls_in_room(&s, 50) != NULL && ktls_in_added(&s, 0) == 0 && unit_empty(&s.in), "room that nothing came into is freed");
+    unit_check(ktls_in_room(&s, 50) != NULL && ktls_in_added(&s, 51) == KTLS_ERR_INPUT && unit_empty(&s.in), "51 bytes into 50 are refused");
+    unit_check(ktls_in_added(&s, 1) == KTLS_ERR_INPUT && unit_empty(&s.in), "and so is one into none");
+}
+
+/* Bytes out: the block is there from the first one until the last is sent. */
+static void out_lives_while_it_holds(void)
+{
+    static ktls_session s;
+    uint8_t src[30];
+    for (size_t i = 0; i < sizeof src; i++) src[i] = unit_byte(i);
+    unit_check(ktls_out_pending(&s) == 0 && ktls_out_data(&s) == NULL, "nothing yet");
+    unit_check(ktls_bio_send(&s, src, 20) == 20 && ktls_bio_send(&s, src + 20, 10) == 10, "two pieces");
+    unit_check(ktls_out_pending(&s) == 30 && ktls_staging(&s) == 40, "are pending");
+    ktls_out_consume(&s, 12);
+    unit_check(ktls_out_pending(&s) == 18 && ktls_out_data(&s)[0] == unit_byte(12) && unit_holds(&s.out, 12, 18), "12 are sent");
+    ktls_out_consume(&s, 0);
+    unit_check(unit_holds(&s.out, 12, 18), "none are sent");
+    ktls_out_consume(&s, 18);
+    unit_check(ktls_out_pending(&s) == 0 && unit_empty(&s.out), "the rest are, and the block is freed");
+    unit_check(ktls_bio_send(&s, src, 20) == 20, "another");
+    ktls_out_consume(&s, SIZE_MAX);
+    unit_check(unit_empty(&s.out), "more sent than there was is all of it");
 }
 
 /* What is in the buffer survives making room, by moving it down and by growing. */
@@ -134,7 +178,7 @@ static void contents_survive(void)
     unit_append(&b, 0, 16000);
     b.start = 15000;                                     /* read; 1000 are left */
     size_t cap = b.cap;
-    unit_check(unit_append(&b, 16000, 9000) == 0, "an append that needs the room already read");
+    unit_check(cap == 16000 && unit_append(&b, 16000, 9000) == 0, "an append that needs the room already read");
     unit_check(b.cap == cap && unit_holds(&b, 15000, 10000), "moved down, in order, with no growth");
     b.start += 500;
     unit_check(unit_append(&b, 25000, 40000) == 0, "an append that has to grow");
@@ -181,7 +225,7 @@ static void total_overflows(void)
     unit_check(empty.data == NULL && empty.cap == 0 && empty.end == 0, "and nothing was allocated");
 }
 
-/* S-2: a total that fits, whose capacity cannot double. This is the loop that never ended. */
+/* S-2: a total that fits, whose capacity cannot double. Doubling until it fits never ended here. */
 static void doubling_overflows(void)
 {
     uint8_t few[8] = {0};
@@ -212,7 +256,9 @@ static void no_memory(void)
 }
 
 static const struct { const char *name; void (*run)(void); } unit_cases[] = {
-    { "record_fits", record_fits },
+    { "sizes_follow", sizes_follow },
+    { "in_lives_while_it_holds", in_lives_while_it_holds },
+    { "out_lives_while_it_holds", out_lives_while_it_holds },
     { "contents_survive", contents_survive },
     { "growth_wipes", growth_wipes },
     { "keylog_leaves_nothing", keylog_leaves_nothing },

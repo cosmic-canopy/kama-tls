@@ -451,6 +451,19 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Regression test:** `algorithms_test`.
 - **State:** fixed in 0.2.0.
 
+#### S-21 · Low · G · A transport that reports more bytes than it had room for is believed
+
+- **Evidence:** 2026-12-27, while rewriting `TlsStream`'s reads for T13. `pullIn` gave the transport a 17,408-byte buffer, and
+  passed the count it answered to `ktls_feed` unchecked. A `ReliableStream` in safe kama that answers one more than it was
+  given made AddressSanitizer report a heap-buffer-overflow in 0.2.0: a read of 17,409 bytes from a 17,408-byte block, in
+  `ktls_buffer_append`.
+- **Reach:** every version so far, and only through a faulty transport. None of std's does it, so no peer can cause it. The
+  bytes past the buffer go to the engine as ciphertext and do not authenticate.
+- **Fix:** `ktls_in_added` compares the count with the room, and takes nothing if it is larger. The read fails with an
+  `Other` error, and `tlsError()` has code -5.
+- **Regression test:** `staging_test`'s `boastCases`, and `tools/unit/buffer_test.c`.
+- **State:** fixed in 0.2.1.
+
 ### Upstream issues to assess
 
 These are open Mbed TLS issues from 2026-08 that bear on how ktls uses Mbed TLS. Each becomes a finding, or "not a

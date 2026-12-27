@@ -16,14 +16,19 @@ export { TlsStream };
 // the peer, a record that did not authenticate. A transport failure is the transport's own `IoError`, as it
 // reported it. A peer that closes the transport without a close_notify is `UnexpectedEof` — truncation, not an
 // orderly end — and an orderly end (close_notify) reads as 0 bytes, like end of file.
+//
+// The transport reads into the engine's memory and writes from it, and the engine has that memory only while it holds
+// ciphertext or the transport is reading. So a stream at rest costs what TLS itself keeps for a session, and a read that
+// blocks in the transport costs one buffer (CHUNK) more.
 
 extern "ktls.h";
 extern fn UnsafePtr ktls_session_new(UnsafePtr c, UnsafeConstPtr<cchar> server_name, UnsafePtr<int32> err);
 extern fn void ktls_session_free(UnsafePtr s);
-extern fn int32 ktls_feed(UnsafePtr s, UnsafeConstPtr<uint8> buf, usize len);
+extern fn UnsafePtr<uint8> ktls_in_room(UnsafePtr s, usize n);
+extern fn int32 ktls_in_added(UnsafePtr s, usize n);
 extern fn void ktls_feed_eof(UnsafePtr s);
 extern fn usize ktls_out_pending(UnsafePtr s);
-extern fn usize ktls_out_peek(UnsafePtr s, UnsafePtr<uint8> buf, usize cap);
+extern fn UnsafeConstPtr<uint8> ktls_out_data(UnsafePtr s);
 extern fn void ktls_out_consume(UnsafePtr s, usize n);
 extern fn int32 ktls_handshake(UnsafePtr s);
 extern fn int32 ktls_read(UnsafePtr s, UnsafePtr<uint8> buf, usize cap);
@@ -56,13 +61,27 @@ extern fn string kama_string_from_raw(UnsafeConstPtr<uint8> src, isize start, is
 // _Static_assert in csrc/ktls.c.
 comptime int32 WANT_READ = -1;               // KTLS_WANT_READ
 comptime int32 CLOSED = -2;                  // KTLS_CLOSED: close_notify received
+comptime int32 NO_MEMORY = -3;               // KTLS_ERR_NOMEM
 comptime int32 TRUNCATED = -7;               // KTLS_TRUNCATED: the transport ended without close_notify
 comptime int32 CERT_VERIFY_FAILED = -9984;   // MBEDTLS_ERR_X509_CERT_VERIFY_FAILED (-0x2700)
 comptime int32 BAD_CERTIFICATE = -31232;     // MBEDTLS_ERR_SSL_BAD_CERTIFICATE (-0x7A00): its own usage or curve is wrong
 comptime uint32 NOT_VERIFIED = 0xFFFFFFFFui32;   // what Mbed TLS's flags are until it has verified a certificate
 comptime int32 FATAL_ALERT = -30592;         // MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE (-0x7780): the peer sent one
-// The transport is read and written in pieces of this size: one full TLS record and its overhead.
+// The transport is read in pieces of this size: one full TLS record and its overhead.
 comptime isize CHUNK = 17408;
+
+// The engine's memory as the transport sees it, for one call: where bytes from the peer go, and the bytes for the peer. Only
+// the type that holds a buffer can hand out a view of it, so each is a type.
+type value Incoming implements ViewableMut<View<uint8>> {
+    UnsafePtr<uint8> at; isize size;
+    public unsafe ctor make(UnsafePtr<uint8> at, isize size) { this.at = at; this.size = size; }
+    public unsafe fn View<uint8> viewMut() { return View::<uint8>.over(at: this.at, count: this.size); }
+}
+type value Outgoing implements Viewable<ConstView<uint8>> {
+    UnsafeConstPtr<uint8> at; isize size;
+    public unsafe ctor make(UnsafeConstPtr<uint8> at, isize size) { this.at = at; this.size = size; }
+    public unsafe const fn ConstView<uint8> view() { return ConstView::<uint8>.over(at: this.at, count: this.size); }
+}
 
 fn bool isWouldBlock(const ref IoError e) { return match (e.kind()) { case WouldBlock: true; case _: false; }; }
 
@@ -79,15 +98,14 @@ fn IoError ioErrorOf(const ref TlsError e) {
 type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Writer, Sendable when [S: Sendable] {
     S inner;
     UnsafePtr session;
-    FixedArray<uint8> scratch;   // transport bytes in transit, either direction
     bool established = false;
     bool finished = false;       // the peer sent close_notify
     int32 failedWith = 0;        // the engine's code for its last failure, for `tlsError()`; 0 while it has none
+    friend tls_tests::Staging[session];   // the package's own tests, which hold what a stream at rest keeps to 0
 
     unsafe ctor adopt(S inner, UnsafePtr session) {
         this.inner = give inner;
         this.session = session;
-        this.scratch = FixedArray.make(size: CHUNK);
         this.established = false;
         this.finished = false;
         this.failedWith = 0;
@@ -405,12 +423,11 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
     // Hand every pending ciphertext byte to the transport. Ok(true): all of it went. Ok(false): the transport
     // would block, and the rest waits for the next call.
     unsafe fn Result<bool, IoError> pushOut() {
-        while (ktls_out_pending(s: this.session) > 0) {
-            isize n = cast<isize>(ktls_out_peek(s: this.session, buf: this.scratch.dataPtrMut(), cap: cast<usize>(CHUNK)));
-            Result<isize, IoError> w = Result::Ok(value: 0);
-            borrow this.scratch.view() as pending {
-                w = this.inner.write(bytes: pending.slice(from: 0, count: n));
-            }
+        while (true) {
+            isize n = cast<isize>(ktls_out_pending(s: this.session));
+            if (n == 0) { return Result::Ok(value: true); }
+            Outgoing pending = Outgoing.make(at: ktls_out_data(s: this.session), size: n);
+            Result<isize, IoError> w = this.inner.write(bytes: pending.view());
             match (w) {
                 case Ok(value: k): { ktls_out_consume(s: this.session, n: cast<usize>(k)); }
                 case Err(error: e): {
@@ -419,20 +436,25 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
                 }
             };
         }
-        return Result::Ok(value: true);
     }
 
     // Read one piece of ciphertext from the transport into the engine. Ok(0) is the end of the transport,
     // which the engine is told about, so a session that was not closed in order reads as a truncation.
     unsafe fn Result<isize, IoError> pullIn() {
-        Result<isize, IoError> r = this.inner.read(into: this.scratch.viewMut());
-        isize n = match (r) { case Ok(value: k): k; case Err(error: e): { return Result::Err(error: e); } };
-        if (n == 0) {
-            ktls_feed_eof(s: this.session);
-            return Result::Ok(value: 0);
-        }
-        int32 fed = ktls_feed(s: this.session, buf: this.scratch.dataPtr(), len: cast<usize>(n));
-        if (fed != 0) { return Result::Err(error: this.engineFailed(code: fed)); }
+        UnsafePtr<uint8> at = ktls_in_room(s: this.session, n: cast<usize>(CHUNK));
+        if (at == null) { return Result::Err(error: this.engineFailed(code: NO_MEMORY)); }
+        Incoming room = Incoming.make(at: at, size: CHUNK);
+        Result<isize, IoError> r = this.inner.read(into: room.viewMut());
+        isize n = match (r) {
+            case Ok(value: k): k;
+            case Err(error: e): {
+                ktls_in_added(s: this.session, n: 0);
+                return Result::Err(error: e);
+            }
+        };
+        int32 took = ktls_in_added(s: this.session, n: cast<usize>(n));
+        if (took != 0) { return Result::Err(error: this.engineFailed(code: took)); }
+        if (n == 0) { ktls_feed_eof(s: this.session); }
         return Result::Ok(value: n);
     }
 

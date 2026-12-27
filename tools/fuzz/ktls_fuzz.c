@@ -303,12 +303,23 @@ int fuzz_client_keylog(int v) { return v == 5 || v == 6; }
 
 /* ---- The pump ------------------------------------------------------------------------------------------------- */
 
+/* The room is exactly n, so AddressSanitizer sees one byte too many. */
+void fuzz_feed(ktls_session *s, const uint8_t *data, size_t n)
+{
+    if (n == 0) return;
+    uint8_t *at = ktls_in_room(s, n);
+    if (at == NULL) abort();
+    memcpy(at, data, n);
+    if (ktls_in_added(s, n) != 0) abort();
+}
+
+/* A piece at a time, as over a transport that takes only part of what it is given. */
 static void fuzz_drain(fuzz_side *f, fuzz_sink sink, void *ctx)
 {
-    uint8_t buf[1024];
     size_t n;
-    while ((n = ktls_out_peek(f->s, buf, sizeof buf)) > 0) {
-        if (sink != NULL) sink(ctx, buf, n);
+    while ((n = ktls_out_pending(f->s)) > 0) {
+        if (n > 1024) n = 1024;
+        if (sink != NULL) sink(ctx, ktls_out_data(f->s), n);
         ktls_out_consume(f->s, n);
         f->progress = 1;
     }
@@ -395,6 +406,7 @@ void fuzz_probe(ktls_session *s)
     (void)ktls_key_bits(s);
     (void)ktls_in_pending(s);
     (void)ktls_out_pending(s);
+    (void)ktls_staging(s);
     uint32_t flags = ktls_verify_flags(s);
     size_t n = ktls_verify_text(flags, NULL, 0);
     if (n > 0) {
