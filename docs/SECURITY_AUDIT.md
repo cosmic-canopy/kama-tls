@@ -357,7 +357,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
     `s_client`, against a server with two identities and tickets: the right identity by SNI, a resumption, a second
     group, and no SNI all worked. Since 0.2.0 `algorithms_test` makes the first two, and the fuzz seeds hold two more.
 - **The watch:** `.github/workflows/mbedtls-watch.yml` runs `tools/vendor-mbedtls.sh --check` daily.
-- **State:** fixed in 0.1.10 (not yet published). 0.2.0 accepts underscores again (`names_test`).
+- **State:** fixed in 0.2.0. It was built as 0.1.10, which was never published. 0.2.0 accepts underscores again (`names_test`).
 
 #### S-16 · Info · C · A TLS 1.3 server that shares no group with the client sends no alert
 

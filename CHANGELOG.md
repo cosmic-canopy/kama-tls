@@ -11,7 +11,25 @@ Needs **kama ≥ 0.9.1073**, and so do its tests.
 **This version changes what a connection may negotiate and which certificates verify.** Each change below says what stops
 working and what to do about it.
 
+**A dependency on `^0.1.0` does not take this version**, so its security fixes do not arrive by themselves. Change the range
+to `^0.2.0`. There is no 0.1.10: it was built and never published, and its changes are here.
+
 ### Security
+- **Mbed TLS 4.1.2**, up from 4.1.1. Its release fixes 22 security advisories, and these reach this package:
+  - **CVE-2026-115490: a client could finish a TLS 1.3 handshake with no key exchange.** It affects a client that allows
+    both TLS 1.2 and 1.3, which is the default. A malicious server could make it skip the key exchange, and then anyone
+    who recorded the connection can read it. The server still had to prove its certificate, so under `Verify::Full` it
+    could not pass for another. **If you cannot upgrade yet, allow a client one version only**, with
+    `versions(min:, max:)`.
+  - CVE-2026-90471 and CVE-2026-93777: under TLS 1.2, limits on groups and signature algorithms were not enforced.
+  - CVE-2026-90475: loading a CRL that failed for lack of memory could drop a CRL already loaded.
+  - CVE-2026-93843: a TLS 1.3 handshake that failed for lack of memory leaked a key.
+  - CVE-2026-50582: an encrypted private key could ask for unbounded work to decrypt it.
+  - CVE-2026-115493, CVE-2026-93833, CVE-2026-93835 and CVE-2026-93842: side channels in AES, GCM, unauthenticated
+    ciphers and elliptic curves, for an attacker on the same machine.
+- **Documented by Mbed TLS and not fixed: CVE-2026-116462.** A CRL's issuer is compared with the CA's name byte for
+  byte. Under `Revocation::Listed`, a CRL that encodes the same name differently is not applied, and nothing says so.
+  `Revocation::Complete` refuses such a chain.
 - **A client could make a server spend 350 ms of CPU on one handshake.** Mbed TLS's default key exchange groups include
   finite-field Diffie-Hellman up to 8192 bits, and a TLS 1.3 server took them (`docs/SECURITY_AUDIT.md` S-17). Every
   earlier version is affected. **If you cannot upgrade yet, allow a server TLS 1.2 only**, with
@@ -56,7 +74,6 @@ working and what to do about it.
     name does not match. Issue it again with a subjectAltName. Until then, `TlsConfig.commonNameFallback(on: true)` brings
     the old rule back, on a client or a server.
 - **A wildcard needs two labels after the star.** `*.example.com` works as before, and `*.com` no longer matches anything.
-- **A host name with an underscore matches again** when the certificate lists it, as it did before 0.1.10.
 - **A trailing dot on a server name is taken off** (T12), so `db.example.com.` is `db.example.com` for SNI, for the name
   check and for resumption. It used to fail. A name that is then empty, or still ends in a dot, is refused with code -5.
 - **A wrong name reads "the server name is not among the certificate's names"**, where it read "the certificate Common Name
@@ -66,6 +83,11 @@ working and what to do about it.
   server that follows its client's order are about 1.5 times as fast on Apple silicon.
 - **A TLS 1.2 server takes the client's first cipher suite** that it allows, as a TLS 1.3 server already did. It was the
   server's own first.
+- An encrypted private key that asks for more than 10,000,000 PBKDF2 iterations is refused.
+- Two kinds of certificate that were refused now parse: one with an empty authorityKeyIdentifier, and one whose
+  basicConstraints has a path length without the CA flag, which is not a CA.
+- On Linux with musl, the random generator is seeded by the getrandom system call, as it is with glibc, and no longer
+  from `/dev/random`.
 
 ### Added
 - `TlsConfig.commonNameFallback(on:)`, described above.
@@ -77,36 +99,6 @@ working and what to do about it.
   - A configuration left with no version makes no stream: `TlsError::Config` with code -10.
   - A TLS 1.2 client whose certificate would sign with an algorithm its list leaves out fails the handshake:
     `TlsError::Handshake` with code -11.
-
-## [0.1.10]: not yet published
-
-Needs **kama ≥ 0.9.1073**, and so do its tests.
-
-### Security
-- **Mbed TLS 4.1.2**, up from 4.1.1. Its release fixes 22 security advisories, and these reach this package:
-  - **CVE-2026-115490: a client could finish a TLS 1.3 handshake with no key exchange.** It affects a client that allows
-    both TLS 1.2 and 1.3, which is the default. A malicious server could make it skip the key exchange, and then anyone
-    who recorded the connection can read it. The server still had to prove its certificate, so under `Verify::Full` it
-    could not pass for another. **If you cannot upgrade yet, allow a client one version only**, with
-    `versions(min:, max:)`.
-  - CVE-2026-90471 and CVE-2026-93777: under TLS 1.2, limits on groups and signature algorithms were not enforced.
-  - CVE-2026-90475: loading a CRL that failed for lack of memory could drop a CRL already loaded.
-  - CVE-2026-93843: a TLS 1.3 handshake that failed for lack of memory leaked a key.
-  - CVE-2026-50582: an encrypted private key could ask for unbounded work to decrypt it.
-  - CVE-2026-115493, CVE-2026-93833, CVE-2026-93835 and CVE-2026-93842: side channels in AES, GCM, unauthenticated
-    ciphers and elliptic curves, for an attacker on the same machine.
-- **Documented by Mbed TLS and not fixed: CVE-2026-116462.** A CRL's issuer is compared with the CA's name byte for
-  byte. Under `Revocation::Listed`, a CRL that encodes the same name differently is not applied, and nothing says so.
-  `Revocation::Complete` refuses such a chain.
-
-### Changed
-- **A host name with an underscore no longer matches a certificate's SANs**, even when the certificate lists it. So
-  `Verify::Full` refuses `foo_bar.example.com`. This is Mbed TLS 4.1.2's rule, and 0.2.0 will accept such names again.
-- An encrypted private key that asks for more than 10,000,000 PBKDF2 iterations is refused.
-- Two kinds of certificate that were refused now parse: one with an empty authorityKeyIdentifier, and one whose
-  basicConstraints has a path length without the CA flag, which is not a CA.
-- On Linux with musl, the random generator is seeded by the getrandom system call, as it is with glibc, and no longer
-  from `/dev/random`.
 
 ## [0.1.9] — 2026-12-05
 

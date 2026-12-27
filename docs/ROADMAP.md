@@ -1,16 +1,9 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.1.9 is the published version. 0.1.10 waits to be published, and 0.2.0 is on `main`.
-1. **0.1.10: Mbed TLS 4.1.2** (SECURITY_AUDIT.md S-15), at commit `a57297d`.
-   - **Publish it from a checkout of that commit.** `main` holds 0.2.0 now, and `kama publish` ships what is committed.
-   - **CI on `a57297d`:** Windows x86-64, Linux x86-64 and x509-limbo passed. GitHub had no macOS runner for the fourth
-     job and cancelled it, so the run shows as failed. "Re-run failed jobs" on the run's page starts it again. The same
-     tests are green on a Mac with the same compiler.
-   - **S-17 is in this version, as in every one before it:** a client can make a server spend 350 ms of CPU on one
-     handshake. 0.2.0 fixes it. Whether 0.1.10 should carry the group list alone is the maintainer's to decide. S-19 (Low)
-     is in it too.
-   - Publishing is a separate step, on the maintainer's word. Once it is out, date the CHANGELOG's heading and update the
-     versions named here.
+**Start here (2026-12-27).** 0.1.9 is the published version, and 0.2.0 on `main` is the next to publish.
+1. **0.1.10 is skipped** (the maintainer, 2026-12-27). It was Mbed TLS 4.1.2 alone (SECURITY_AUDIT.md S-15), it was never
+   tagged or published, and 0.2.0 holds its changes. Where these documents say 0.1.10, they mean that build.
+   - A dependency on `^0.1.0` does not take 0.2.0, so each package that has one needs its range raised to get the fixes.
    - `.github/workflows/mbedtls-watch.yml` watches for the next Mbed TLS release, daily at 06:23 UTC, from 2026-12-28.
      Check that its first run passed. When a run of it fails, vendor that release before anything else here.
 2. **0.2.0**, on `main`, in four parts: T1 with T14 and S-17; T12, T11, S-5 and S-8's wildcard; S-7 and T3's
@@ -24,8 +17,9 @@
        constraints, a CA for mail, a wrong name).
    - An independent review of the branch found S-19, S-20 and two wrong comments. All are fixed.
    - **CI on `5affcda`** (2026-12-27): Windows x86-64, Linux x86-64 and x509-limbo passed. macOS got no runner, as on
-     `a57297d`, so that run shows as failed too.
-   - **What is left:** publishing, which is the maintainer's step.
+     the run before it, so that run shows as failed too.
+   - **What is left:** publishing, which is the maintainer's step. Once it is out, date the CHANGELOG's heading and update
+     the version named above.
 3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
 4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K.
 5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
