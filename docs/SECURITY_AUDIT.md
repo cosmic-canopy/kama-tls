@@ -19,10 +19,10 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 
 | Tool | State | Runs |
 |---|---|---|
-| `tools/sanitize.sh thread` | built (it was `tools/tsan.sh`) | 2026-10-25, macOS arm64, kama 0.9.738: clean, three runs, with `shared_tickets_test`. With `ssl_ticket.c`'s lock compiled out it still reported nothing: see S-3. |
-| `tools/sanitize.sh address` | built 2026-10-25 | 2026-10-25, kama 0.9.741: clean on macOS arm64 (Apple clang 21: ASan and UBSan) and on Linux aarch64 in `kama-dev` (clang 18: ASan, UBSan and LSan). Two planted bugs were caught: a one-byte over-read in `ktls_copy_out`, reached from `ktls_exporter`, and a leaked `ktls_ticket`. `-fsanitize=function` is left out because of S-4. |
-| `tools/fuzz.sh` (libFuzzer on `ktls.h`'s buffer API) | built 2026-10-26 | Four targets (`fuzz_server`, `fuzz_client`, `fuzz_cert`, `fuzz_load`), with ASan, UBSan and LSan, and PSA's key-slot count checked after each input. Every stream seed replays to the end of its handshake under the harness's deterministic RNG and clock. Shown to catch a one-byte overrun in `ktls_copy_out` (on the first corpus input) and a leaked buffer on a CRL error path (LSan, within two minutes). 2026-10-26, kama-dev (clang 18, Linux aarch64), fork mode. The first runs stopped at once on S-12. The runs after it:<br>- `fuzz_server`, 1 h on 3 processes: 1.21 M inputs;<br>- `fuzz_client`, 1 h on 3 (2.32 M), then 20 min on 4 with the IP-over-TLS-1.2 variants (1.51 M);<br>- `fuzz_load`, 30 min on 3: 74.7 M;<br>- `fuzz_cert`, which stopped after 8 s on S-14 and then ran 30 min on 6 (91.8 M) and 10 min on 2 (9.7 M).<br>No other crash, leak, key-slot leak, timeout or OOM. libFuzzer's fork driver leaked in its own process at exit twice; that is suppressed in `tools/fuzz/lsan.supp`, and a planted leak is still caught in fork mode.<br>`fuzz.sh coverage` over the corpus and the runs' finds: 97.8% of `csrc/ktls.c`'s 803 lines, and 117 of 119 functions. The lines not reached:<br>- `ktls_version` and `ktls_strlen`;<br>- two allocation and I/O failures;<br>- the early-data key-log labels (0-RTT is off);<br>- the SHA-512 end-point branch;<br>- a write retried after a ticket;<br>- `ktls_buffer_append`'s reclaim, which needs over 16 KiB buffered. That one is S-2's, whose fix brings a C unit test. |
-| `tools/limbo.sh` (x509-limbo) | built 2026-10-26 | x509-limbo at `1080e565`, 9,802 testcases. 2026-10-26: no internal error and no sanitizer report, under ASan and UBSan on macOS arm64 (Apple clang 21) and under ASan, UBSan and LSan on Linux aarch64 in `kama-dev` (clang 18). The answers: 8,923 agree, 47 accept what limbo refuses, 816 refuse what it accepts, 16 skipped, none hang. Every disagreement is in `tools/limbo/expected.txt` with its finding. Shown to catch a harness that ignores the validation time, a baseline missing a line, and a stale line. The first harness for Mbed TLS (x509-limbo issue #168). |
+| `tools/sanitize.sh thread` | built (it was `tools/tsan.sh`) | 2026-10-25, macOS arm64, kama 0.9.738: clean, three runs, with `shared_tickets_test`. With `ssl_ticket.c`'s lock compiled out it still reported nothing: see S-3. 2026-12-26, with the configuration's lock taken out of `ktls.c`: `shared_test` reported races in all three runs. 2026-12-27, macOS arm64, kama 0.9.1359, on 0.1.10: clean. |
+| `tools/sanitize.sh address` | built 2026-10-25 | 2026-10-25, kama 0.9.741: clean on macOS arm64 (Apple clang 21: ASan and UBSan) and on Linux aarch64 in `kama-dev` (clang 18: ASan, UBSan and LSan). Two planted bugs were caught: a one-byte over-read in `ktls_copy_out`, reached from `ktls_exporter`, and a leaked `ktls_ticket`. `-fsanitize=function` is left out because of S-4. 2026-12-27, on 0.1.10: clean on macOS arm64 (kama 0.9.1359) and on Linux aarch64 in `kama-dev` (kama 0.9.1354, with LSan). |
+| `tools/fuzz.sh` (libFuzzer on `ktls.h`'s buffer API) | built 2026-10-26 | Four targets (`fuzz_server`, `fuzz_client`, `fuzz_cert`, `fuzz_load`), with ASan, UBSan and LSan, and PSA's key-slot count checked after each input. Every stream seed replays to the end of its handshake under the harness's deterministic RNG and clock. Shown to catch a one-byte overrun in `ktls_copy_out` (on the first corpus input) and a leaked buffer on a CRL error path (LSan, within two minutes). 2026-10-26, kama-dev (clang 18, Linux aarch64), fork mode. The first runs stopped at once on S-12. The runs after it:<br>- `fuzz_server`, 1 h on 3 processes: 1.21 M inputs;<br>- `fuzz_client`, 1 h on 3 (2.32 M), then 20 min on 4 with the IP-over-TLS-1.2 variants (1.51 M);<br>- `fuzz_load`, 30 min on 3: 74.7 M;<br>- `fuzz_cert`, which stopped after 8 s on S-14 and then ran 30 min on 6 (91.8 M) and 10 min on 2 (9.7 M).<br>No other crash, leak, key-slot leak, timeout or OOM. libFuzzer's fork driver leaked in its own process at exit twice; that is suppressed in `tools/fuzz/lsan.supp`, and a planted leak is still caught in fork mode.<br>`fuzz.sh coverage` over the corpus and the runs' finds: 97.8% of `csrc/ktls.c`'s 803 lines, and 117 of 119 functions. The lines not reached:<br>- `ktls_version` and `ktls_strlen`;<br>- two allocation and I/O failures;<br>- the early-data key-log labels (0-RTT is off);<br>- the SHA-512 end-point branch;<br>- a write retried after a ticket;<br>- `ktls_buffer_append`'s reclaim, which needs over 16 KiB buffered. That one is S-2's, whose fix brings a C unit test.<br>2026-12-27, on 0.1.10: every stream seed replays, and `smoke` is clean. No long run on Mbed TLS 4.1.2 yet. |
+| `tools/limbo.sh` (x509-limbo) | built 2026-10-26 | x509-limbo at `1080e565`, 9,802 testcases. 2026-10-26: no internal error and no sanitizer report, under ASan and UBSan on macOS arm64 (Apple clang 21) and under ASan, UBSan and LSan on Linux aarch64 in `kama-dev` (clang 18). The answers: 8,923 agree, 47 accept what limbo refuses, 816 refuse what it accepts, 16 skipped, none hang. Every disagreement is in `tools/limbo/expected.txt` with its finding. Shown to catch a harness that ignores the validation time, a baseline missing a line, and a stale line. The first harness for Mbed TLS (x509-limbo issue #168). 2026-12-27, on 0.1.10: the same counts on both systems, with two lines moved by Mbed TLS 4.1.2 (S-9). |
 | TCP server for tlsfuzzer, testssl.sh, TLS-Anvil | not started | |
 | BoGo shim | not started | |
 | Interop matrix (OpenSSL, Go, rustls) | not started | Phases 4, 5 and 9 each checked OpenSSL once, by hand. |
@@ -33,13 +33,13 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 |---|---|---|
 | A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. The fuzz runs reach 117 of `ktls.c`'s 119 functions, and found S-14 (fixed) and S-12 (upstream's). Read so far: `ktls_buffer_append` (S-2). |
 | B. Certificate verification | in progress | `tools/limbo.sh` built and run: T3 and T11 confirmed, S-5, S-7 to S-11. Next: ktls's own rules beside it (TRIAGE §5.2 B). |
-| C. The protocol | not started | T1, T2. Upstream #10890 and #10708 are to check. |
+| C. The protocol | not started | T1, T2, S-15 (fixed), S-16. Upstream #10890 and #10708 are to check. |
 | D. Resumption | in progress | `shared_tickets_test`. Upstream #10916 is to check against `TlsSession`. |
 | E. Secrets | in progress | S-1. The wiping design for what crosses into kama (T7). |
 | F. Concurrency | in progress | `sanitize.sh thread` is clean, with a known blind spot (S-3). |
 | G. The kama ↔ C seam | not started | T8: shrink the trusted region. |
 | H. Configuration and build | not started | T6 (KTLS-4). |
-| I. Supply chain | not started | T10. The patch mechanism for T2 and T3. |
+| I. Supply chain | not started | T10. The patch mechanism for T2 and T3. A daily job watches for a new Mbed TLS (S-15). |
 | J. Platform specifics | not started | |
 | K. The API and its docs | not started | T8's footguns, T9, S-6. |
 
@@ -209,6 +209,8 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - a CRL without CRLNumber, and one with a serial listed twice.
 
   The full list is in `tools/limbo/expected.txt`.
+- **Mbed TLS 4.1.2 moved two**, and the count stayed 34 (S-15). `webpki::aki::root-with-aki-missing-keyidentifier` is now
+  accepted, as Go, rustls-webpki and OpenSSL accept it. `rfc5280::san::underscore-dns` is refused, until 0.2.0.
 - **State:** not a defect. Kept in the baseline, so a change in Mbed TLS's behaviour shows.
 
 #### S-10 · Low · B · Valid chains that Mbed TLS's path building does not find
@@ -282,7 +284,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   on the words. `fuzz_cert` runs past it.
 - **State:** fixed in 0.1.9 (2026-12-05).
 
-#### S-15 · Medium · C, I · The vendored Mbed TLS 4.1.1 is one security release behind
+#### S-15 · Medium · C, I · The vendored Mbed TLS 4.1.1 was one security release behind
 
 - **Evidence:** Mbed TLS [4.1.2](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.2) came out on 2026-11-16
   with 22 advisories. ktls 0.1.9 shipped 4.1.1 on 2026-12-05. Found on 2026-12-26.
@@ -323,9 +325,29 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
     one name rule (T11, T12, S-5), accepts them again.
   - **A release watch:** nothing here notices a new Mbed TLS release. So a scheduled CI job compares `VERSION` with the
     newest 4.1 tag, beside T9's promise of how fast an advisory ships.
-- **Regression test:** that ServerHello, fed to a ktls client with default versions, in `tests/csrc/` beside
-  `raw_client.c`. It must echo the ClientHello's session id.
-- **State:** decided (0.1.10; underscores again in 0.2.0).
+- **Regression test:** `tests/src/server_hello_test.kama` feeds that ServerHello, echoing the ClientHello's session id, to
+  a ktls client through the public API. On 4.1.1 only that case fails, and on 4.1.2 it is refused with -0x6E80. Three
+  controls pass on both: the same message for TLS 1.2 is accepted, and a client pinned to one version refuses it.
+- **The rest of upstream's diff was read** against what `csrc/ktls.c` relies on:
+  - The SNI callback runs again for the second ClientHello after a HelloRetryRequest, from an empty certificate list,
+    which `ktls_sni_seen` already expected. 4.1.2 also refuses a second ClientHello that changes the SNI name.
+  - `ktls_accept_ticket` keeps its own refusal of a TLS 1.3 ticket in a TLS 1.2 handshake, now that Mbed TLS has one too.
+  - No test sends a ktls server through a HelloRetryRequest. It was checked by hand on 2026-12-26 with OpenSSL 4.1.0's
+    `s_client`, against a server with two identities and tickets: the right identity by SNI, a resumption, a second
+    group, and no SNI all worked. T1's group setter (0.2.0) makes an automated one possible.
+- **The watch:** `.github/workflows/mbedtls-watch.yml` runs `tools/vendor-mbedtls.sh --check` daily.
+- **State:** fixed in 0.1.10 (not yet published). Underscores again in 0.2.0.
+
+#### S-16 · Info · C · A TLS 1.3 server that shares no group with the client sends no alert
+
+- **Evidence:** by hand, 2026-12-26: OpenSSL's `s_client`, offering one group that ktls does not have, against a ktls
+  server. The handshake fails, as it must (-0x6E00). The client sees the connection end, and no alert.
+  - Mbed TLS returns the error without queueing an alert (`ssl_tls13_server.c:2376-2379`, and the same code in 4.1.1).
+  - RFC 8446 §4.1.1 requires a `handshake_failure` or `insufficient_security` alert.
+- **Reach:** diagnosis only. The client's user reads "the connection was closed" where a reason was due. T1's narrowing
+  setter makes the case more common, since a caller can then leave out a group that its clients need.
+- **Fix:** upstream's: queue `handshake_failure` there. Report it.
+- **State:** open upstream.
 
 ### Upstream issues to assess
 

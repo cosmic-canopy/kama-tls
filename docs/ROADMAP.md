@@ -1,17 +1,15 @@
 # Roadmap
 
-**Start here (2026-12-26).** 0.1.9 is the published version. The gate and x509-limbo are green on macOS arm64 with kama
-0.9.1344, and CI is green on `46a14c8`.
-1. **0.1.10: Mbed TLS 4.1.2, before anything else.** 4.1.1 lets a default client finish a handshake without key exchange
-   (SECURITY_AUDIT.md S-15, which has the trial's results).
-   - In `tools/vendor-mbedtls.sh` set `VERSION=4.1.2` and upstream's published hash,
-     `SHA256=392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126`. Run it and read the diff.
-   - Write S-15's test first, and see it fail on 4.1.1.
-   - Move the two x509-limbo lines in the same commit.
-   - Re-check what is written about 4.1.1: `ktls_pair_matches`'s comment, "Known differences", AGENTS.tls.md, the README.
-   - Run every leg: the gate on macOS and Linux aarch64, `sanitize.sh` both ways, `fuzz.sh smoke`, then CI.
-   - The CHANGELOG says that a host name with an underscore is refused until 0.2.0 (decided 2026-12-26).
-   - Add the scheduled CI job that compares `VERSION` with the newest Mbed TLS 4.1 tag (decided 2026-12-26).
+**Start here (2026-12-27).** 0.1.9 is the published version. 0.1.10 is ready and waits to be published.
+1. **0.1.10: Mbed TLS 4.1.2** (SECURITY_AUDIT.md S-15). Every local leg is green on `899c513` (2026-12-27):
+   - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1359 and 0.9.1354);
+   - `sanitize.sh thread` on macOS, and `address` on both;
+   - x509-limbo on both, and the fuzz smoke run on Linux.
+   - Windows and Linux x86-64 run only in CI, so check that CI is green on the commit that is published.
+   - Publishing is a separate step, on the maintainer's word. Once it is out, date the CHANGELOG's `[Unreleased]` heading
+     and update the versions named here.
+   - `.github/workflows/mbedtls-watch.yml` now watches for the next Mbed TLS release. When a run of it fails, vendor that
+     release before anything else here.
 2. **0.2.0**, each part with its tests first, in this order. The findings are in TRIAGE §3 and SECURITY_AUDIT.md.
    1. **T1 with T14**, in `ktls_config_new`: the suite list in the CPU's order, `mbedtls_ssl_conf_groups` and
       `mbedtls_ssl_conf_sig_algs`, and the client's order on a server. The narrowing setters go through
@@ -228,6 +226,9 @@ would have to be 0.2.0.
   - One calls every kind of setter in a loop: an identity and an ALPN name in its first eight rounds, then the trust
     chain, the CRLs, the CRL rule, the verify mode and the versions in every round.
   - The other waits 50 ms, then makes eight sessions. Before each, it calls `versions(…)` and `trustCount()`.
+  - The loop pauses 1 ms after each round, since 2026-12-27. Without the pause it could keep the lock from the other
+    isolate, because a mutex promises no turn to a waiting thread. Two gate runs on 2026-12-26 failed that way, after 30
+    seconds. The same test stalled on 0.1.9's code too, so the fault was the test's.
 - What must hold:
   - every handshake completes;
   - every setter answers Ok until the first session and `-4` after it, never Ok again;

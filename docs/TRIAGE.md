@@ -46,15 +46,15 @@ The other stacks are named only as references, as `AGENTS.tls.md` allows.
   - `tools/tsan.sh`;
   - a mutation check per phase;
   - interop checked by hand against OpenSSL, in phases 4, 5 and 9.
-- **Mbed TLS 4.1.1, with TF-PSA-Crypto 1.1.1.** This is the latest patch of the 4.1 LTS branch, "supported with
-  bug-fixes and security fixes until at least March 2029"
+- **Mbed TLS 4.1.1, with TF-PSA-Crypto 1.1.1**, when this was written. It was the latest patch of the 4.1 LTS branch,
+  "supported with bug-fixes and security fixes until at least March 2029"
   ([release](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.1)).
   - 4.1.1 (2026-07-07) fixed 13 advisories, among them X.509 CA-bit forgery through an invalid basicConstraints,
     signature-algorithm restrictions not enforced on a chain, and a TLS 1.3 client accepting a HelloRetryRequest for
     a group it never offered.
   - 4.2.0 came out the same day with the same fixes, and is not LTS. Nothing newer had shipped as of 2026-10-24.
   - **4.1.2 came out on 2026-11-16** with 22 more advisories, and one reaches a default ktls client (SECURITY_AUDIT.md
-    S-15). Vendoring it is 0.1.10, ahead of everything in §6.
+    S-15). 0.1.10 vendors it, with TF-PSA-Crypto 1.1.2, and a daily CI job now watches for the next one.
 
 ## 2. Carried over
 
@@ -614,8 +614,9 @@ upstream's, and are not a re-run of it.
 
 ## 6. Order of work
 
-The maintainer changed this order on 2026-12-26. 0.1.10 (Mbed TLS 4.1.2, SECURITY_AUDIT.md S-15) comes first, then 0.2.0
-from step 4, and then the rest of step 3, which starts with the TCP server for tlsfuzzer.
+The maintainer changed this order on 2026-12-26. 0.1.10 (Mbed TLS 4.1.2, SECURITY_AUDIT.md S-15) comes first and is
+ready to publish. Then comes 0.2.0 from step 4, and then the rest of step 3, which starts with the TCP server for
+tlsfuzzer.
 
 1. **Housekeeping:** §2's items 1, 2 and 5. **Done 2026-10-25.**
 2. **The maintainer's decisions** in §7, before code that depends on them. **Done 2026-10-25.**
