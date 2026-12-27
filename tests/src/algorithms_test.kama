@@ -7,6 +7,7 @@ import { std::collections::DynamicArray, std::collections::ConstView,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
          tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf,
          tls_tests::pemBody, tls_tests::sameBytes, tls_tests::clientHello, tls_tests::extensionBody, tls_tests::be16,
+         std::io::IoError, std::collections::View, tls::TlsStream, tls::Progress, tls_tests::PipeEnd, tls_tests::pipePair,
          tls_tests::withTickets, tls_tests::mustSession, tls_tests::resume, tls_tests::isResumed, tls_tests::told, tls_tests::Resume };
 export { algorithmsTests };
 
@@ -385,6 +386,126 @@ fn int32 signatureTests() {
     return f;
 }
 
+fn void put16(ref DynamicArray<uint8> b, isize v) {
+    b.add(item: truncate<uint8>(v / 256)); b.add(item: truncate<uint8>(v % 256));
+}
+
+// A TLS 1.2 ClientHello, in its record: `suite` with X25519, and signature_algorithms with `signature` alone, or no such
+// extension when it is 0. Written here because every TLS library sends the extension.
+fn DynamicArray<uint8> oldHello(isize suite, isize signature) {
+    isize extensions = 14;
+    if (signature != 0) { extensions = 22; }
+    DynamicArray<uint8> b = DynamicArray.empty();
+    b.add(item: 22ui8); put16(b: ref b, v: 0x0303); put16(b: ref b, v: 47 + extensions);
+    b.add(item: 1ui8); b.add(item: 0ui8); put16(b: ref b, v: 43 + extensions);
+    put16(b: ref b, v: 0x0303);
+    isize i = 0;
+    while (i < 32) { b.add(item: 0x5Aui8); i = i + 1; }
+    b.add(item: 0ui8);                                                                      // no session id
+    put16(b: ref b, v: 2); put16(b: ref b, v: suite);
+    put16(b: ref b, v: 0x0100);                                                             // one compression method, none
+    put16(b: ref b, v: extensions);
+    put16(b: ref b, v: SUPPORTED_GROUPS); put16(b: ref b, v: 4); put16(b: ref b, v: 2); put16(b: ref b, v: 29);
+    put16(b: ref b, v: 11); put16(b: ref b, v: 2); put16(b: ref b, v: 0x0100);              // uncompressed points
+    if (signature != 0) { put16(b: ref b, v: SIGNATURE_ALGORITHMS); put16(b: ref b, v: 4); put16(b: ref b, v: 2); put16(b: ref b, v: signature); }
+    return b;
+}
+
+// What a server answers to `hello`: its first record's type, and for an alert (21) that times 256 plus the description.
+fn isize answerTo(const ref TlsConfig s, const ref DynamicArray<uint8> hello) {
+    DynamicArray<PipeEnd> ends = pipePair();
+    Optional<PipeEnd> sb = ends.pop();
+    Optional<PipeEnd> ca = ends.pop();
+    PipeEnd end = match (give sb) { case Some(value: x): give x; case None: fail::<PipeEnd>(msg: "pipe"); };
+    PipeEnd peer = match (give ca) { case Some(value: x): give x; case None: fail::<PipeEnd>(msg: "pipe"); };
+    Result<TlsStream<PipeEnd>, TlsError> made = TlsStream::<PipeEnd>.server(inner: give end, config: s);
+    TlsStream<PipeEnd> stream = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsStream<PipeEnd>>(msg: "server: ".concat(other: e.message())); };
+    Result<isize, IoError> sent = peer.write(bytes: hello.view());
+    Result<Progress, TlsError> r = stream.handshake();
+    DynamicArray<uint8> reply = DynamicArray.empty();
+    isize i = 0;
+    while (i < 7) { reply.add(item: 0ui8); i = i + 1; }
+    Result<isize, IoError> got = peer.read(into: reply.viewMut());
+    if (reply[0] == 21ui8) { return 21 * 256 + cast<isize>(reply[6]); }
+    return cast<isize>(reply[0]);
+}
+
+// A TLS 1.2 client that names no signature algorithm gets no signature: SHA-1 is what RFC 5246 took it to mean (S-19).
+fn int32 noSha1Tests() {
+    int32 f = 0;
+    TlsConfig rsa = server(name: "server");
+    TlsConfig ec = server(name: "server-ec");
+    isize a = answerTo(s: rsa, hello: oldHello(suite: 0xC02F, signature: 0x0401));
+    f = f + check(ok: a == 22, what: "algorithms: a hand-made TLS 1.2 hello is served, the control (${a})");
+    isize b = answerTo(s: rsa, hello: oldHello(suite: 0xC02F, signature: 0));
+    f = f + check(ok: b == 21 * 256 + 40, what: "algorithms: without signature_algorithms it is refused, and nothing is signed with SHA-1 (${b})");
+    isize c = answerTo(s: ec, hello: oldHello(suite: 0xC02B, signature: 0x0403));
+    f = f + check(ok: c == 22, what: "algorithms: the control for an ECDSA server (${c})");
+    isize d = answerTo(s: ec, hello: oldHello(suite: 0xC02B, signature: 0));
+    f = f + check(ok: d == 21 * 256 + 40, what: "algorithms: and an ECDSA server refuses it too (${d})");
+    return f;
+}
+
+// A client with a certificate, and a server that requires one.
+fn TlsConfig named(TlsConfig c) {
+    string crt = certPath(name: "client.crt"); string key = certPath(name: "client.key"); string nopw = "";
+    if (codeOf(r: c.identityFiles(certificate: crt, key: key, password: nopw)) != 0) { panic(msg: "client identity"); }
+    return give c;
+}
+fn TlsConfig asking(TlsConfig s) {
+    string roots = certPath(name: "ca.crt");
+    if (codeOf(r: s.trustFile(path: roots)) != 0 || codeOf(r: s.verify(mode: Verify::Chain)) != 0) { panic(msg: "server trust"); }
+    return give s;
+}
+
+// Under TLS 1.2 a client signs with its suite's hash, and only when its list allows that. A server that asks for a
+// certificate can check SHA-256 and SHA-384 there (S-20).
+fn int32 clientSignatureTests() {
+    int32 f = 0;
+    TlsConfig s = asking(s: server(name: "server"));
+
+    TlsConfig right = named(c: client());
+    pin(c: right, v: TlsVersion::Tls12);
+    allowSuites(c: right, a: CipherSuite::Tls12EcdheRsaAes256Gcm, b: CipherSuite::Tls12EcdheRsaAes256Gcm);
+    allowSignature(c: right, s: SignatureScheme::RsaPkcs1Sha384);
+    Seen a = shake(c: right, s: s);
+    f = f + check(ok: a.done(), what: "algorithms: a client that allows only SHA-384 signs with it, for a SHA-384 suite (".concat(other: a.how()).concat(other: ")"));
+
+    TlsConfig wrong = named(c: client());
+    pin(c: wrong, v: TlsVersion::Tls12);
+    allowSuites(c: wrong, a: CipherSuite::Tls12EcdheRsaAes128Gcm, b: CipherSuite::Tls12EcdheRsaAes128Gcm);
+    allowSignature(c: wrong, s: SignatureScheme::RsaPkcs1Sha384);
+    Seen b = shake(c: wrong, s: s);
+    f = f + check(ok: !b.done() && b.how().contains(substring: "would sign with an algorithm"),
+                  what: "algorithms: and does not sign with SHA-256, for a SHA-256 suite (".concat(other: b.how()).concat(other: ")"));
+    // Without a certificate to prove, the same client is served by a server that asks for none.
+    TlsConfig open = server(name: "server");
+    Seen bare = shake(c: wrong, s: open);
+    f = f + check(ok: bare.done(), what: "algorithms: which costs it nothing when no certificate is asked for (".concat(other: bare.how()).concat(other: ")"));
+
+    TlsConfig key = client();
+    string ecCrt = certPath(name: "server-ec.crt"); string ecKey = certPath(name: "server-ec.key"); string nopw = "";
+    f = f + check(ok: codeOf(r: key.identityFiles(certificate: ecCrt, key: ecKey, password: nopw)) == 0, what: "algorithms: an ECDSA client identity");
+    pin(c: key, v: TlsVersion::Tls12);
+    allowSuites(c: key, a: CipherSuite::Tls12EcdheRsaAes128Gcm, b: CipherSuite::Tls12EcdheRsaAes128Gcm);   // SHA-256 is right, ECDSA is not
+    allowSignature(c: key, s: SignatureScheme::RsaPkcs1Sha256);
+    Seen d = shake(c: key, s: s);
+    f = f + check(ok: !d.done() && d.how().contains(substring: "would sign with an algorithm"),
+                  what: "algorithms: nor with an ECDSA key, when only RSA is allowed (".concat(other: d.how()).concat(other: ")"));
+
+    // SHA-512 alone: a server can sign with it under TLS 1.2, and cannot check a client's.
+    TlsConfig plain = client();
+    TlsConfig sha512 = server(name: "server");
+    allowSignature(c: sha512, s: SignatureScheme::RsaPkcs1Sha512);
+    Seen e = shake(c: plain, s: sha512);
+    f = f + check(ok: e.done() && !e.tls13(), what: "algorithms: a server with SHA-512 alone serves TLS 1.2 (".concat(other: e.how()).concat(other: ")"));
+    TlsConfig asks512 = asking(s: server(name: "server"));
+    allowSignature(c: asks512, s: SignatureScheme::RsaPkcs1Sha512);
+    int32 none = startCode(c: plain, s: asks512);
+    f = f + check(ok: none == -10, what: "algorithms: and not when it asks for a certificate (${none})");
+    return f;
+}
+
 // A session through `c`, or the code that refused it.
 fn int32 startCode(const ref TlsConfig c, const ref TlsConfig s) {
     string localhost = "localhost";
@@ -430,7 +551,20 @@ fn int32 versionTests() {
     TlsConfig pss = client();
     allowSignature(c: pss, s: SignatureScheme::RsaPssSha256);
     DynamicArray<isize> vp = valuesIn(hello: helloOf(c: pss), kind: SUPPORTED_VERSIONS, lengthBytes: 1);
-    f = f + check(ok: vp.length() == 1 && vp[0] == 0x0304, what: "algorithms: RSA-PSS signatures alone leave TLS 1.3");
+    // A TLS 1.2 server may sign with RSA-PSS for a client that offers it beside TLS 1.3 (RFC 8446 section 4.2.3), and Mbed
+    // TLS accepts it there. It offers none in a TLS 1.2 ClientHello, and a server of its own does not sign with it.
+    f = f + check(ok: vp.length() == 2 && vp[0] == 0x0304 && vp[1] == 0x0303, what: "algorithms: RSA-PSS signatures alone leave a client both versions");
+    TlsConfig pss12 = client();
+    allowSignature(c: pss12, s: SignatureScheme::RsaPssSha256);
+    pin(c: pss12, v: TlsVersion::Tls12);
+    int32 noPss12 = startCode(c: pss12, s: s);
+    f = f + check(ok: noPss12 == -10, what: "algorithms: but not TLS 1.2 alone (${noPss12})");
+    TlsConfig pssServer = server(name: rsa);
+    allowSignature(c: pssServer, s: SignatureScheme::RsaPssSha256);
+    TlsConfig old = client();
+    pin(c: old, v: TlsVersion::Tls12);
+    Seen o = shake(c: old, s: pssServer);
+    f = f + check(ok: !o.done() && o.how().contains(substring: "not within min/max"), what: "algorithms: and a server with them alone has no TLS 1.2 (".concat(other: o.how()).concat(other: ")"));
 
     TlsConfig none = client();
     allowSuites(c: none, a: CipherSuite::Tls12EcdheRsaAes256Gcm, b: CipherSuite::Tls12EcdheRsaAes256Gcm);
@@ -457,6 +591,8 @@ unsafe fn int32 algorithmsTests() {
     f = f + orderTests();
     f = f + groupTests();
     f = f + signatureTests();
+    f = f + noSha1Tests();
+    f = f + clientSignatureTests();
     f = f + versionTests();
     return f;
 }

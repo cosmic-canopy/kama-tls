@@ -416,6 +416,41 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   extendedKeyUsage, a P-256 certificate under TLS 1.2 with X25519 alone, and a hand-made TLS 1.2 flight with that length.
 - **State:** fixed in 0.2.0.
 
+#### S-19 · Low · C · A TLS 1.2 server signs with SHA-1 for a client that names no signature algorithm
+
+- **Evidence:** 2026-12-27, an independent review of 0.2.0, with a hand-made TLS 1.2 ClientHello that has no
+  `signature_algorithms` extension. A default ktls server signed its ServerKeyExchange with `rsa_pkcs1_sha1`, or with
+  `ecdsa_sha1` for an ECDSA certificate. So did a server narrowed to SHA-384. With the extension it signs with SHA-256.
+  - Mbed TLS puts the two SHA-1 algorithms in the client's place (`ssl_tls12_server.c:1403-1421`), as RFC 5246 said to.
+    It never compares them with the configuration's own list.
+  - RFC 9155 (sections 2 and 4) has since made the extension mandatory, and SHA-1 in a ServerKeyExchange forbidden.
+- **Reach:** every version so far. Any client can have the server's key sign a SHA-1 hash of data that is partly the
+  client's choice, its 32 random bytes. The server's own random bytes and key share are in the hash too. To pass such a
+  signature off as another handshake's takes a SHA-1 collision found while a handshake waits.
+- **Fix:** ktls's certificate callback, which Mbed TLS calls after that step and before it chooses a suite, drops what the
+  configuration does not allow. If nothing is left, the handshake fails with `handshake_failure`.
+- **Regression test:** `algorithms_test`, with such a ClientHello against an RSA and an ECDSA server, and the same one with
+  the extension as the control.
+- **State:** fixed in 0.2.0.
+
+#### S-20 · Info · C · Under TLS 1.2 a client's own signature ignores the signature algorithms allowed
+
+- **Evidence:** the same review. A client narrowed to `rsa_pkcs1_sha512` signed its CertificateVerify with
+  `rsa_pkcs1_sha256` under TLS 1.2, and the handshake completed.
+  - Mbed TLS takes the hash from the cipher suite (SHA-256 or SHA-384) and assumes that both sides allow it
+    (`ssl_tls12_client.c:2760`). It reads neither its own list nor the one in the server's CertificateRequest.
+  - The server side has a gap of the same kind. It can check a CertificateVerify with SHA-256 or SHA-384 only
+    (`mbedtls_ssl_set_calc_verify_md`). One that is narrowed to SHA-512 and asks for a certificate sent a
+    CertificateRequest with no signature algorithm in it, and every handshake failed.
+- **Reach:** the hash is never weaker than SHA-256, so this breaks a promise and not a protection. The setters it concerns
+  are new in 0.2.0.
+- **Fix:** a client that would sign with an algorithm its configuration does not allow fails the handshake with code -11.
+  A server that asks for a certificate offers TLS 1.2 only when its list holds an algorithm it can check there.
+- **What stays:** a client that signs with an algorithm the server did not ask for is refused by the server. It happens
+  only with a server that accepts one of SHA-256 and SHA-384 and not the other. ROADMAP's "Known differences" has it.
+- **Regression test:** `algorithms_test`.
+- **State:** fixed in 0.2.0.
+
 ### Upstream issues to assess
 
 These are open Mbed TLS issues from 2026-08 that bear on how ktls uses Mbed TLS. Each becomes a finding, or "not a

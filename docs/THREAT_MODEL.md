@@ -87,6 +87,7 @@ Each attacker is listed with what they control and what they would gain.
   | Callback | Registered through |
   |---|---|
   | `ktls_verify_cb` | `mbedtls_ssl_conf_verify`, a server's sessions |
+  | `ktls_sig_algs_seen` | `mbedtls_ssl_conf_cert_cb`, a server: a TLS 1.2 client's signature algorithms, held to the configuration's list |
   | `ktls_verify_session_cb` | `mbedtls_ssl_set_verify`, every client session: whether the leaf names the server, then `ktls_verify_cb` |
   | `ktls_sni_seen` | `mbedtls_ssl_conf_sni`, a server's identity choice |
   | `ktls_issue_ticket`, `ktls_accept_ticket` | `mbedtls_ssl_conf_session_tickets_cb` |

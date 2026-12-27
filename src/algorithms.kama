@@ -29,9 +29,10 @@ type enum NamedGroup : uint16 {
     X448 = 30
 }
 
-// The signatures a peer may prove its certificate's key with, and this side its own. TLS 1.3 does not use the PKCS#1
-// ones for that, and TLS 1.2 here does not use the PSS ones. Under TLS 1.2 an ECDSA scheme names only its hash, and
-// `NamedGroup` limits the curve.
+// The signatures a peer may prove its certificate's key with, and this side its own.
+// - TLS 1.3 does not use the PKCS#1 ones for that.
+// - Under TLS 1.2 this side never signs with the PSS ones. A client takes them from a server when it offers TLS 1.3 too.
+// - Under TLS 1.2 an ECDSA scheme names only its hash, and `NamedGroup` limits the curve.
 type enum SignatureScheme : uint16 {
     RsaPkcs1Sha256 = 0x0401,
     EcdsaSecp256r1Sha256 = 0x0403,

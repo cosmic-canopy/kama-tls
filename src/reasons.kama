@@ -14,7 +14,7 @@ comptime uint32 BADCERT_NOT_TRUSTED = 0x08ui32;      // it does not chain to a t
 comptime uint32 BADCERT_KEY_USAGE = 0x0800ui32;      // its keyUsage does not allow TLS
 comptime uint32 BADCERT_EXT_KEY_USAGE = 0x1000ui32;  // its extendedKeyUsage, or that of a CA above it, does not allow this side of TLS
 comptime uint32 BADCERT_BAD_MD = 0x4000ui32;         // it is signed with a hash weaker than SHA-256
-comptime uint32 BADCERT_BAD_KEY = 0x010000ui32;      // its key, or the key that signed it or its CRL, is too weak (RSA under 2048 bits)
+comptime uint32 BADCERT_BAD_KEY = 0x010000ui32;      // its key, or the one that signed it or its CRL, is not allowed: RSA under 2048 bits, or a curve `groups` left out
 comptime uint32 BADCERT_NO_CRL = 0x01000000ui32;     // no CRL from its issuer was loaded, under `Revocation::Complete`
 comptime uint32 BADCERT_NAME_CONSTRAINTS = 0x02000000ui32;   // a CA above it has name constraints, which are not supported yet
 

@@ -90,6 +90,7 @@ static int ktls_sni_seen(void *ctx, mbedtls_ssl_context *ssl, const unsigned cha
 static int ktls_issue_ticket(void *p, const mbedtls_ssl_session *session, unsigned char *start, const unsigned char *end,
                              size_t *tlen, uint32_t *lifetime);
 static int ktls_accept_ticket(void *p, mbedtls_ssl_session *session, unsigned char *buf, size_t len);
+static int ktls_sig_algs_seen(mbedtls_ssl_context *ssl);
 static int32_t ktls_change_begin(ktls_config *c);
 static int32_t ktls_change_end(ktls_config *c, int32_t rc);
 
@@ -346,13 +347,16 @@ int32_t ktls_config_sig_algs(ktls_config *c, const uint16_t *only, size_t n)
     return rc != 0 ? rc : ktls_change_end(c, ktls_config_sig_algs_locked(c, only, n));
 }
 
-/* Whether the lists leave a protocol version anything to negotiate. TLS 1.3 needs one of its suites and a signature
-   algorithm its CertificateVerify may use, which RSA PKCS#1 v1.5 is not. A TLS 1.2 suite names the key it is signed
-   with, so TLS 1.2 needs a suite and a signature algorithm for the same kind of key; Mbed TLS signs TLS 1.2 with
-   RSA PKCS#1 v1.5 or ECDSA, never RSA-PSS. */
-static int ktls_version_usable(const ktls_config *c, mbedtls_ssl_protocol_version version)
+/* Whether the lists leave a protocol version anything to negotiate, when `max` is the newest version still allowed.
+   - TLS 1.3 needs one of its suites and a signature algorithm its CertificateVerify may use, which RSA PKCS#1 v1.5 is not.
+   - A TLS 1.2 suite names the key it is signed with, so TLS 1.2 needs a suite and a signature algorithm for the same kind
+     of key. For RSA that is PKCS#1 v1.5. RSA-PSS does as well for a client whose ClientHello offers TLS 1.3 too: only
+     then does Mbed TLS name it, and accept it from a TLS 1.2 server (RFC 8446, section 4.2.3). It never signs with it.
+   - A TLS 1.2 server that asks for a certificate names in its request only what Mbed TLS can check there, which is SHA-256
+     and SHA-384 (SECURITY_AUDIT.md S-20). A request that names nothing is malformed. */
+static int ktls_version_usable(const ktls_config *c, mbedtls_ssl_protocol_version version, mbedtls_ssl_protocol_version max)
 {
-    int ecdsa = 0, pss = 0, pkcs1 = 0;
+    int ecdsa = 0, pss = 0, pkcs1 = 0, checkable = 0;
     for (const uint16_t *a = c->sig_algs; *a != MBEDTLS_TLS_SIG_NONE; a++) {
         switch (*a) {
             case MBEDTLS_TLS1_3_SIG_ECDSA_SECP256R1_SHA256:
@@ -363,6 +367,17 @@ static int ktls_version_usable(const ktls_config *c, mbedtls_ssl_protocol_versio
             case MBEDTLS_TLS1_3_SIG_RSA_PSS_RSAE_SHA512: pss = 1; break;
             default: pkcs1 = 1; break;
         }
+        switch (*a) {
+            case MBEDTLS_TLS1_3_SIG_ECDSA_SECP256R1_SHA256:
+            case MBEDTLS_TLS1_3_SIG_ECDSA_SECP384R1_SHA384:
+            case MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA256:
+            case MBEDTLS_TLS1_3_SIG_RSA_PKCS1_SHA384: checkable = 1; break;
+            default: break;
+        }
+    }
+    if (version == MBEDTLS_SSL_VERSION_TLS1_2) {
+        if (c->server && c->conf.authmode != MBEDTLS_SSL_VERIFY_NONE && !checkable) return 0;
+        if (!c->server && max == MBEDTLS_SSL_VERSION_TLS1_3 && pss) pkcs1 = 1;
     }
     for (const int *id = c->suites; *id != 0; id++) {
         const mbedtls_ssl_ciphersuite_t *suite = mbedtls_ssl_ciphersuite_from_id(*id);
@@ -379,8 +394,8 @@ static int ktls_version_usable(const ktls_config *c, mbedtls_ssl_protocol_versio
 static int32_t ktls_config_settle_versions(ktls_config *c)
 {
     mbedtls_ssl_protocol_version min = c->conf.min_tls_version, max = c->conf.max_tls_version;
-    if (max == MBEDTLS_SSL_VERSION_TLS1_3 && !ktls_version_usable(c, max)) max = MBEDTLS_SSL_VERSION_TLS1_2;
-    if (min == MBEDTLS_SSL_VERSION_TLS1_2 && !ktls_version_usable(c, min)) min = MBEDTLS_SSL_VERSION_TLS1_3;
+    if (max == MBEDTLS_SSL_VERSION_TLS1_3 && !ktls_version_usable(c, max, max)) max = MBEDTLS_SSL_VERSION_TLS1_2;
+    if (min == MBEDTLS_SSL_VERSION_TLS1_2 && !ktls_version_usable(c, min, max)) min = MBEDTLS_SSL_VERSION_TLS1_3;
     if (min > max) return KTLS_ERR_NO_VERSION;
     mbedtls_ssl_conf_min_tls_version(&c->conf, min);
     mbedtls_ssl_conf_max_tls_version(&c->conf, max);
@@ -414,6 +429,7 @@ ktls_config *ktls_config_new(int32_t server)
     ktls_config_sig_algs_locked(c, ktls_sig_algs, KTLS_SIG_ALGS);
     if (c->server) {
         mbedtls_ssl_conf_sni(&c->conf, ktls_sni_seen, NULL);
+        mbedtls_ssl_conf_cert_cb(&c->conf, ktls_sig_algs_seen);
         /* Under TLS 1.2 too a server takes the client's first suite that it allows, as Mbed TLS does under TLS 1.3. Every
            suite here is strong, and the client knows whether its own AES is fast. */
         mbedtls_ssl_conf_preference_order(&c->conf, MBEDTLS_SSL_SRV_CIPHERSUITE_ORDER_CLIENT);
@@ -1113,6 +1129,25 @@ static int ktls_verify_session_cb(void *ctx, mbedtls_x509_crt *crt, int depth, u
     return ktls_verify_cb(s->config, crt, depth, flags);
 }
 
+/* A server's certificate callback, which Mbed TLS calls once it has read the ClientHello's extensions and before it chooses
+   a TLS 1.2 suite. A TLS 1.2 client that names no signature algorithm would get a SHA-1 signature: Mbed TLS puts RSA and
+   ECDSA with SHA-1 in its place, as RFC 5246 says, without asking the configuration. RFC 9155 forbids that. So what the
+   configuration does not allow is dropped here, and with nothing left the handshake ends (SECURITY_AUDIT.md S-19). The
+   algorithms a client does name have been through the same check already. TLS 1.3 requires the extension. */
+static int ktls_sig_algs_seen(mbedtls_ssl_context *ssl)
+{
+    if (ssl->tls_version != MBEDTLS_SSL_VERSION_TLS1_2) return 0;
+    uint16_t *algs = ssl->handshake->received_sig_algs;
+    size_t kept = 0;
+    for (size_t i = 0; algs[i] != MBEDTLS_TLS_SIG_NONE; i++) {
+        if (mbedtls_ssl_sig_alg_is_offered(ssl, algs[i])) algs[kept++] = algs[i];
+    }
+    algs[kept] = MBEDTLS_TLS_SIG_NONE;
+    if (kept > 0) return 0;
+    int rc = mbedtls_ssl_send_alert_message(ssl, MBEDTLS_SSL_ALERT_LEVEL_FATAL, MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE);
+    return rc != 0 ? rc : MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE;
+}
+
 /* A server records the name the client asked for, then chooses what to serve for it: every identity whose
    certificate covers the name at the best level any does, an exact name beating a wildcard. Mbed TLS then picks
    among those by the client's signature algorithms, so an RSA and an ECDSA certificate for one name both work.
@@ -1332,12 +1367,27 @@ static int32_t ktls_resuming(ktls_session *s)
    Mbed TLS keeps only in its handshake state and may free when the handshake ends. A TLS 1.3 server's
    NewSessionTicket comes after the step Mbed TLS counts as the end, so a server finishes with mbedtls_ssl_handshake,
    which sends it and answers at once when there is nothing left to do. */
+/* Before a TLS 1.2 client signs its CertificateVerify: 0 when its configuration allows the algorithm. Mbed TLS takes the
+   suite's hash and the key's kind without asking (SECURITY_AUDIT.md S-20), so this works out the same two. */
+static int ktls_may_sign(ktls_session *s)
+{
+    mbedtls_ssl_context *ssl = &s->ssl;
+    if (s->config->server || ssl->state != MBEDTLS_SSL_CERTIFICATE_VERIFY || ssl->tls_version != MBEDTLS_SSL_VERSION_TLS1_2) return 0;
+    if (ssl->handshake == NULL || !ssl->handshake->client_auth || mbedtls_ssl_own_cert(ssl) == NULL) return 0;   /* it signs nothing */
+    int hash = ssl->handshake->ciphersuite_info->mac == MBEDTLS_MD_SHA384 ? MBEDTLS_SSL_HASH_SHA384 : MBEDTLS_SSL_HASH_SHA256;
+    int kind = mbedtls_ssl_sig_from_pk(mbedtls_ssl_own_key(ssl));
+    if (mbedtls_ssl_sig_alg_is_offered(ssl, (uint16_t)MBEDTLS_SSL_TLS12_SIG_AND_HASH_ALG(kind, hash))) return 0;
+    int rc = mbedtls_ssl_send_alert_message(ssl, MBEDTLS_SSL_ALERT_LEVEL_FATAL, MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE);
+    return rc != 0 ? rc : KTLS_ERR_SIG_ALG;
+}
+
 int32_t ktls_handshake(ktls_session *s)
 {
     int rc = 0;
     ktls_stepping = s;
     while (!mbedtls_ssl_is_handshake_over(&s->ssl)) {
-        rc = mbedtls_ssl_handshake_step(&s->ssl);
+        rc = ktls_may_sign(s);
+        if (rc == 0) rc = mbedtls_ssl_handshake_step(&s->ssl);
         if (s->ssl.handshake != NULL) {
             if (!s->config->server && s->ssl.handshake->client_auth) s->cert_requested = 1;
             s->resumed = ktls_resuming(s);
@@ -1648,6 +1698,7 @@ size_t ktls_error_text(int32_t code, uint8_t *buf, size_t cap)
     static const char mismatch[] = "the private key does not match the certificate";
     static const char store[] = "the Windows certificate store could not be read, or holds no root trusted for server authentication";
     static const char noversion[] = "the cipher suites and signature algorithms allowed leave no allowed protocol version usable";
+    static const char sigalg[] = "under TLS 1.2 this side's certificate would sign with an algorithm that signatureAlgorithms does not allow";
     static const char unknown[] = "an unknown error code";
     /* Every code ktls, Mbed TLS and PSA return fits in 16 bits. A wider one has no words, and both ktls_known_text and
        mbedtls_strerror negate the code, which INT32_MIN does not survive (SECURITY_AUDIT.md S-14). */
@@ -1661,6 +1712,7 @@ size_t ktls_error_text(int32_t code, uint8_t *buf, size_t cap)
         case KTLS_ERR_KEY_MISMATCH: return ktls_copy_out(mismatch, sizeof mismatch - 1, buf, cap);
         case KTLS_ERR_SYSTEM_STORE: return ktls_copy_out(store, sizeof store - 1, buf, cap);
         case KTLS_ERR_NO_VERSION: return ktls_copy_out(noversion, sizeof noversion - 1, buf, cap);
+        case KTLS_ERR_SIG_ALG: return ktls_copy_out(sigalg, sizeof sigalg - 1, buf, cap);
         default: break;
     }
     const char *known = ktls_known_text(code);

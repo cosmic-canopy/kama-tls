@@ -95,6 +95,8 @@ config.cipherSuites(only: suites.view());        // and groups(only:), signature
 - A protocol version that the lists leave nothing for is not offered. If they leave no version at all, no stream starts.
 - Under TLS 1.2, `groups` also limits the curve of the peer's certificate key, so keep P-256 for an ECDSA certificate on it.
 - `signatureAlgorithms` covers the handshake. A certificate's own signature must use SHA-256 or better.
+- A client's certificate under TLS 1.2 signs with its suite's hash, SHA-256 or SHA-384. So a server that asks for one should
+  allow both, and a client whose list leaves out the one it needs fails the handshake.
 
 A failed handshake says why as data. `TlsError::Certificate(flags, reasons)` names every check the peer's certificate
 failed: `reasons` in words ("the certificate validity has expired; the server name is not among the certificate's names"),

@@ -30,6 +30,7 @@ size_t ktls_strlen(const uint8_t *s);
 #define KTLS_ERR_KEY_MISMATCH (-8)  /* the private key does not pair with the certificate */
 #define KTLS_ERR_SYSTEM_STORE (-9)  /* Windows: the certificate store could not be read, or holds no usable root */
 #define KTLS_ERR_NO_VERSION   (-10) /* the suites and signature algorithms allowed fit no protocol version allowed */
+#define KTLS_ERR_SIG_ALG      (-11) /* a TLS 1.2 client would sign with an algorithm its configuration does not allow */
 
 /* ---- configuration: one per role, shared by every session made from it ---------------------------------
    Reference-counted with an atomic count, so a configuration (and Mbed TLS's ssl_config inside it, which is

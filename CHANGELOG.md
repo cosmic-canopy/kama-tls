@@ -27,6 +27,10 @@ working and what to do about it.
   - **What stops working:** a server or client whose chain has a CA with nameConstraints, the trusted root included. One
     root in macOS's bundle has them: Hellenic Academic and Research Institutions RootCA 2011. Use a chain without them,
     or wait for the version that enforces them.
+- **A server no longer signs with SHA-1** (S-19). A TLS 1.2 client that names no signature algorithm got an RSA or ECDSA
+  signature with SHA-1. It is refused now, as RFC 9155 asks. Every earlier version is affected.
+  - **What stops working:** a TLS 1.2 client that does not send the `signature_algorithms` extension. OpenSSL has sent it
+    since 1.0.1.
 
 ### Fixed
 - **A server could choose an identity that its clients refuse** (S-5): one with only IP addresses in its subjectAltName, by
@@ -71,6 +75,8 @@ working and what to do about it.
   `CipherSuite`, `NamedGroup` and `SignatureScheme`.
   - A protocol version that the lists leave nothing for is not offered.
   - A configuration left with no version makes no stream: `TlsError::Config` with code -10.
+  - A TLS 1.2 client whose certificate would sign with an algorithm its list leaves out fails the handshake:
+    `TlsError::Handshake` with code -11.
 
 ## [0.1.10]: not yet published
 

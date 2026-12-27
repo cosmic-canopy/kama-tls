@@ -275,6 +275,11 @@ type resource TlsConfig implements Sendable {
     // certificate's key, and this side's. A peer also reads the list as what it may send a certificate signed with, so
     // a client that leaves out the PKCS#1 schemes may be refused by a server whose CA signs with them. This side does
     // not judge a chain's own signatures by it: those need SHA-256 or better, and RSA keys of 2048 bits or more.
+    //
+    // A client's certificate under TLS 1.2 signs with its cipher suite's hash: SHA-384 for an AES-256 suite, SHA-256 for
+    // the others. A client whose list does not allow that fails the handshake with code -11, when the server asks for a
+    // certificate. A server that asks for one has to allow SHA-256 or SHA-384 for TLS 1.2 to be offered, and is best
+    // left both.
     public unsafe fn Result<Unit, TlsError> signatureAlgorithms(ConstView<SignatureScheme> only) {
         DynamicArray<uint16> ids = DynamicArray.withCapacity(capacity: only.length());
         foreach (SignatureScheme s in only) { ids.add(item: cast<uint16>(s)); }

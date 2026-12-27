@@ -1,30 +1,24 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.1.9 is the published version. 0.1.10 is ready and waits to be published.
-1. **0.1.10: Mbed TLS 4.1.2** (SECURITY_AUDIT.md S-15). Every local leg is green on `899c513` (2026-12-27):
-   - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1359 and 0.9.1354);
-   - `sanitize.sh thread` on macOS, and `address` on both;
-   - x509-limbo on both, and the fuzz smoke run on Linux.
-   - **First, read CI's result on `a57297d`**, pushed 2026-12-27. x509-limbo and Linux x86-64 had passed, and Windows and
-     macOS had not finished. Windows runs nowhere else for this version. A red job comes before publishing and before
-     0.2.0. Push nothing to `main` until that run ends, because a new push cancels it.
-   - Publishing is a separate step, on the maintainer's word. Once it is out, date the CHANGELOG's `[Unreleased]` heading
-     and update the versions named here.
-   - `.github/workflows/mbedtls-watch.yml` now watches for the next Mbed TLS release, daily at 06:23 UTC. It has not run on
-     GitHub yet, so check that its first run passed. When a run of it fails, vendor that release before anything else here.
-2. **0.2.0**, each part with its tests first, in this order. The findings are in TRIAGE §3 and SECURITY_AUDIT.md.
-   1. **T1 with T14**, in `ktls_config_new`: the suite list in the CPU's order, `mbedtls_ssl_conf_groups` and
-      `mbedtls_ssl_conf_sig_algs`, and the client's order on a server. The narrowing setters go through
-      `ktls_change_begin`. Their limits hold under TLS 1.2 only from Mbed TLS 4.1.2.
-   2. **T12**, at the top of `ktls_session_new`. **Then T11 with S-5:** Mbed TLS's own check still falls back to the CN,
-      so `ktls_verify_cb` has to flag a leaf without SANs. `ktls_identity_covers` follows the same rule.
-      The same rule accepts a host name with an underscore again, which Mbed TLS 4.1.2's check refuses (S-15).
-   3. **T3's first step with S-7**, in `ktls_verify_cb` above depth 0: nameConstraints found in `v3_ext`, and the EKU.
-      Both need new CAs from `tools/gen-certs.sh`, so raise its `GENERATION`.
-   4. **T15 with S-13**, in `ktls_verify_text`, naming the reasons the others added.
+**Start here (2026-12-27).** 0.1.9 is the published version. 0.1.10 waits to be published, and 0.2.0 is built.
+1. **0.1.10: Mbed TLS 4.1.2** (SECURITY_AUDIT.md S-15), on `main`.
+   - **CI on `a57297d`:** Windows x86-64, Linux x86-64 and x509-limbo passed. GitHub had no macOS runner for the fourth
+     job and cancelled it, so the run shows as failed. "Re-run failed jobs" on the run's page starts it again. The same
+     tests are green on a Mac with the same compiler.
+   - **S-17 is in this version, as in every one before it:** a client can make a server spend 350 ms of CPU on one
+     handshake. 0.2.0 fixes it. Whether 0.1.10 should carry the group list alone is the maintainer's to decide.
+   - Publishing is a separate step, on the maintainer's word. Once it is out, date the CHANGELOG's heading and update the
+     versions named here.
+   - `.github/workflows/mbedtls-watch.yml` watches for the next Mbed TLS release, daily at 06:23 UTC, from 2026-12-28.
+     Check that its first run passed. When a run of it fails, vendor that release before anything else here.
+2. **0.2.0**, on the branch `0.2.0`, in four parts: T1 with T14 and S-17; T12, T11, S-5 and S-8's wildcard; S-7 and T3's
+   first step; T15 with S-13, S-6 and S-18. The CHANGELOG says what each changes for a user.
+@@LEGS@@
+   - **What is left:** Windows and Linux x86-64, which run only in CI. So push the branch and open a pull request, on the
+     maintainer's word. Merge it to `main` only after 0.1.10 is published, because `kama publish` ships what is committed.
 3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
-4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K. The plan had this before the hardening.
-   0.2.0 goes first because it closes the two High findings, T3 and S-7 (decided 2026-12-26).
+4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K.
+5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
 
 Where this is, 2026-10-24: `TlsConfig`, `TlsStream<S>` and `Certificate` are done and tested, debug and release, on
 macOS arm64, Linux aarch64 and x86-64, and Windows x86-64. Before 0.1.0 everything was exercised end to end against PostgreSQL 14–19, which added
@@ -627,6 +621,9 @@ verifier knows more:
   MAC instead of `certificate_required`. OpenSSL switches at its own Finished. This matters only when this package
   is the server; as a client it reads an OpenSSL server's alert. Under TLS 1.2, Mbed TLS sends no alert for a
   missing client certificate.
+- **A TLS 1.2 client's certificate signs with its cipher suite's hash**, SHA-256 or SHA-384, whatever the server asked for
+  (S-20). OpenSSL picks from the server's list. It matters only with a server that accepts one of the two and not the
+  other: it refuses the client. TLS 1.3 has no such limit.
 - **`trustSystem()` trusts roots, not the system's verifier.** On Linux and macOS it reads a CA bundle file; on macOS
   that is `/etc/ssl/cert.pem`, which Apple maintains, not the keychain. On Windows it imports the ROOT store, which
   lacks any root Windows has not yet downloaded. `SSL_CERT_FILE` overrides it everywhere, as with OpenSSL. Phase 12
