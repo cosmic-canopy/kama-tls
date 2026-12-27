@@ -52,7 +52,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 | ID | Severity | Area | Finding | Decision | State |
 |---|---|---|---|---|---|
-| T3 | **High** | B | A non-critical nameConstraints is ignored, so a constrained CA can issue for any name, and that is accepted under `Verify::Full`. A critical one fails the chain. x509-limbo, 2026-10-26: see the note below. | Fail closed now. Enforce before 1.0, as a carried patch. | decided |
+| T3 | **High** | B | A non-critical nameConstraints is ignored, so a constrained CA can issue for any name, and that is accepted under `Verify::Full`. A critical one fails the chain. x509-limbo, 2026-10-26: see the note below. | Fail closed now. Enforce before 1.0, as a carried patch. | fails closed since 0.2.0. Enforcement is still to come. |
 | T2 | Medium | C | A peer's TLS 1.3 KeyUpdate ends the connection (interop). ktls cannot rekey, so its own key could pass RFC 8446 §5.5's limit on a very long connection. | Carry a patch that answers and rekeys, and offer it upstream. | decided |
 | T12 | Medium | B | A server name with a trailing dot is sent as SNI and matched as written, so `localhost.` fails against a server for `localhost` (interop). It fails closed. | Take one dot off, and refuse an empty label. | fixed in 0.2.0 |
 | T11 | Low | B | With no SAN, a host name is matched against the CN. The certificate must still chain to a trusted CA and name the host. x509-limbo: `webpki::san::no-san` and `bettertls::nameconstraints::tc736` are accepted, which Go, rustls-webpki and pyca refuse. The fix must also change the server's SNI choice (S-5). | SANs only by default, with an opt-in CN switch. | fixed in 0.2.0 |
@@ -85,6 +85,13 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - So the check scans the certificate's raw extensions (`crt->v3_ext`) for 2.5.29.30.
   - A trust anchor with a critical constraint is skipped while loading, and only the count of skipped certificates
     says so.
+- **Fails closed since 0.2.0.** `ktls_ca_limits` refuses a chain in which any CA, the trust anchor included, carries
+  nameConstraints, critical or not (`BADCERT_NAME_CONSTRAINTS`). A constraint that permits the name is refused too, so
+  `rfc5280::nc::permitted-dns-match-noncritical` left the baseline.
+  - `ca_limits_test` has a CA whose non-critical constraint excludes the name, in both roles.
+  - Checked 2026-12-27 in two CA bundles: macOS's `/etc/ssl/cert.pem` has one root with nameConstraints, Hellenic Academic
+    and Research Institutions RootCA 2011, whose chains now fail. Ubuntu's in `kama-dev` has none. No root in either has
+    an EKU.
 
 ### Found by this audit
 
@@ -183,7 +190,10 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - It changes what verifies, so it ships with T1, T11 and T3 in 0.2.0.
 - **Regression test:** the five testcases leave `tools/limbo/expected.txt`. A CA with EKU emailProtection from
   `tools/gen-certs.sh`, in `handshake_test`.
-- **State:** decided: fixed in 0.2.0 (the maintainer, 2026-12-26).
+  `ca_limits_test` covers it, in both roles, under both versions, and at every depth: a CA for mail, a CA it issued without
+  limits of its own, and either as the trust anchor.
+- **What the fix costs:** `bettertls::pathbuilding::tc57`, a valid chain, is now refused (S-10).
+- **State:** fixed in 0.2.0 (`ktls_ca_limits`).
 
 #### S-8 · Low · B · Profile rules that Go or rustls-webpki enforce and Mbed TLS does not
 
@@ -225,6 +235,9 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   `tc58`, `tc59`, `tc60`) are refused with "not correctly signed by the trusted CA", or a refused hash.
   - Mbed TLS chooses a parent per step and does not go back to try another.
   - Go and rustls-webpki find a valid path in each. OpenSSL 3.6 and GnuTLS refuse the same eight.
+  - `tc57` joined them in 0.2.0. It offers two certificates for one CA, and the first is for mail alone. Mbed TLS takes the
+    first. ktls accepted the chain by that path until it checked the EKU (S-7), and now refuses it. OpenSSL 3.6.4 refuses
+    it for the same reason (`verify -purpose sslserver`: "unsuitable certificate purpose").
   - Two pathLen testcases, `pathlen::intermediate-pathlen-may-increase` and `self-issued-certs-pathlen`, are refused
     too; the cause is to be read.
 - **Reach:** an interop failure against a server whose chain needs another path, as after a root rotation. Because

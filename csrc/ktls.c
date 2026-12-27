@@ -187,6 +187,44 @@ struct ktls_config {
     mbedtls_ssl_ticket_context tickets;   /* a server's ticket keys; ssl_ticket.c locks its own state */
 };
 
+/* Whether a certificate carries nameConstraints (2.5.29.30). Mbed TLS does not enforce them: it refuses to parse a
+   certificate that marks them critical, and skips them in silence otherwise, with no flag in ext_types. So the raw
+   extensions are read again here. The parser has already read them once, and any that do not read the same way count
+   as constraints, so a mistake refuses rather than accepts. */
+static int ktls_name_constrained(const mbedtls_x509_crt *crt)
+{
+    unsigned char *p = crt->v3_ext.p;
+    if (p == NULL || crt->v3_ext.len == 0) return 0;
+    const unsigned char *end = p + crt->v3_ext.len;
+    size_t len;
+    if (mbedtls_asn1_get_tag(&p, end, &len, MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE) != 0) return 1;
+    while (p < end) {
+        if (mbedtls_asn1_get_tag(&p, end, &len, MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE) != 0) return 1;
+        unsigned char *next = p + len;
+        if (mbedtls_asn1_get_tag(&p, next, &len, MBEDTLS_ASN1_OID) != 0) return 1;
+        if (len == MBEDTLS_OID_SIZE(MBEDTLS_OID_NAME_CONSTRAINTS) && memcmp(p, MBEDTLS_OID_NAME_CONSTRAINTS, len) == 0) return 1;
+        p = next;
+    }
+    return 0;
+}
+
+/* What a CA certificate may not do for this chain, the trust anchor included. Mbed TLS checks neither of these, so
+   without them a CA restricted to some names, or to signing mail, could issue for any server (SECURITY_AUDIT.md T3 and
+   S-7).
+   - Name constraints are refused whole, even when they permit the name, until they can be enforced.
+   - An extendedKeyUsage must allow what the leaf is used for: a server's certificate at a client, and a client's at a
+     server. A CA without one is not restricted. */
+static uint32_t ktls_ca_limits(const ktls_config *c, const mbedtls_x509_crt *ca)
+{
+    uint32_t flags = 0;
+    if (ktls_name_constrained(ca)) flags |= KTLS_BADCERT_NAME_CONSTRAINTS;
+    int rc = c->server
+        ? mbedtls_x509_crt_check_extended_key_usage(ca, MBEDTLS_OID_CLIENT_AUTH, MBEDTLS_OID_SIZE(MBEDTLS_OID_CLIENT_AUTH))
+        : mbedtls_x509_crt_check_extended_key_usage(ca, MBEDTLS_OID_SERVER_AUTH, MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH));
+    if (rc != 0) flags |= (uint32_t)MBEDTLS_X509_BADCERT_EXT_KEY_USAGE;
+    return flags;
+}
+
 /* Called by Mbed TLS for each certificate of the chain it built, the trust anchor included, with that
    certificate's verification flags so far: for a server's session directly, and for a client's through
    ktls_verify_session_cb, which decides whether the leaf names the server.
@@ -197,8 +235,8 @@ struct ktls_config {
    marks the latter KTLS_BADCERT_NO_CRL. */
 static int ktls_verify_cb(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
-    (void)depth;
     const ktls_config *c = ctx;
+    if (depth > 0) *flags |= ktls_ca_limits(c, crt);
     /* With no CRL loaded at all, nothing is covered: OpenSSL fails such a chain too ("unable to get certificate CRL"),
        as libpq sees when sslcrldir names a directory that holds none. */
     if (c->crl_complete) {

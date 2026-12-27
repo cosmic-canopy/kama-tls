@@ -176,7 +176,9 @@ static void fuzz_narrow(ktls_config *c, uint16_t group)
    S3  TLS 1.2 only, with tickets (a TLS 1.2 handshake declines to issue one) and ALPN.
    S4  an ECDSA identity, TLS 1.3 only, a client certificate asked for (verify 3), key logging.
    S5  narrowed to P-384, one suite per version and SHA-256 signatures, with tickets: a client whose first key share is
-       X25519 is sent a HelloRetryRequest. */
+       X25519 is sent a HelloRetryRequest.
+   S6  a chain through an intermediate CA, TLS 1.2 only, and a client certificate required: with C14, both sides send an
+       intermediate in the clear, whose extensions ktls reads itself (ktls_name_constrained). */
 ktls_config *fuzz_server_config(int v)
 {
     static ktls_config *built[FUZZ_SERVER_VARIANTS];
@@ -217,6 +219,12 @@ ktls_config *fuzz_server_config(int v)
             fuzz_must(ktls_config_versions(c, 0x0304, 0x0304), "versions");
             fuzz_must(ktls_config_verify(c, 3), "verify");
             break;
+        case 6:
+            fuzz_identity(c, "via-ica-tls-server");
+            fuzz_must(ktls_config_verify(c, 2), "verify");
+            fuzz_must(ktls_config_trust_file(c, fuzz_cert("ca.crt")), "trust_file");
+            fuzz_must(ktls_config_versions(c, 0x0303, 0x0303), "versions");
+            break;
         default:
             fuzz_identity(c, "server");
             fuzz_narrow(c, 24);
@@ -238,6 +246,7 @@ int fuzz_server_keylog(int v) { return v == 4; }
    C10 Full, "127.0.0.1", TLS 1.2 only, and C11 the same for "::1": the IP path on a certificate in the clear.
    C12 Full, narrowed to P-521, one suite per version and SHA-256 signatures.
    C13 Full, "cn-only.test", which only a common name carries, with the fallback to it.
+   C14 Full, a client certificate through an intermediate CA, TLS 1.2 only.
    C5 also logs keys, for TLS 1.2's key-log line. */
 ktls_config *fuzz_client_config(int v)
 {
@@ -268,6 +277,10 @@ ktls_config *fuzz_client_config(int v)
         case 8: fuzz_must(ktls_config_verify(c, 0), "verify"); break;
         case 12: fuzz_narrow(c, 25); break;
         case 13: fuzz_must(ktls_config_cn_fallback(c, 1), "cn_fallback"); break;
+        case 14:
+            fuzz_identity(c, "via-ica-tls-client");
+            fuzz_must(ktls_config_versions(c, 0x0303, 0x0303), "versions");
+            break;
         default: break;
     }
     fuzz_rng_party(party);

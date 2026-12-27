@@ -15,13 +15,6 @@ skip extended-key-usage 0
 skip peer-name 0
 
 # --- Accepts: ktls accepts a chain limbo refuses --------------------------------------------------------------------
-# S-7: an intermediate's EKU is not checked. Each chain's only path runs through a CA whose EKU is E-mail Protection.
-accepts bettertls::pathbuilding::tc5                         S-7
-accepts bettertls::pathbuilding::tc12                        S-7
-accepts bettertls::pathbuilding::tc38                        S-7
-accepts bettertls::pathbuilding::tc71                        S-7
-accepts bettertls::pathbuilding::tc77                        S-7
-
 # S-8: profile rules Go or rustls-webpki enforce and Mbed TLS does not. webpki::v1-cert is refused for its name, since a
 # version 1 certificate has no SAN, and not for its version.
 accepts rfc5280::aki::critical-aki                           S-8
@@ -35,7 +28,6 @@ accepts crl::crlnumber-missing                               S-9
 accepts rfc5280::aki::leaf-missing-aki                       S-9
 accepts rfc5280::aki::intermediate-missing-aki               S-9
 accepts rfc5280::aki::cross-signed-root-missing-aki          S-9
-accepts rfc5280::nc::permitted-dns-match-noncritical         S-9: a non-critical constraint that PERMITS the name, not T3
 accepts rfc5280::nc::not-allowed-in-ee-noncritical           S-9
 accepts rfc5280::pc::ica-noncritical-pc                      S-9
 accepts rfc5280::san::noncritical-with-empty-subject         S-9
@@ -85,6 +77,7 @@ refuses bettertls::pathbuilding::tc23                        S-10
 refuses bettertls::pathbuilding::tc30                        S-10
 refuses bettertls::pathbuilding::tc32                        S-10
 refuses bettertls::pathbuilding::tc35                        S-10
+refuses bettertls::pathbuilding::tc57                        S-10: Mbed TLS takes the first of two certificates for one CA, whose EKU is E-mail Protection
 refuses bettertls::pathbuilding::tc58                        S-10
 refuses bettertls::pathbuilding::tc59                        S-10
 refuses bettertls::pathbuilding::tc60                        S-10

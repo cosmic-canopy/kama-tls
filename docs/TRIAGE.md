@@ -130,7 +130,7 @@ From the ROADMAP's "On the Mac, next":
   - x509-limbo and BetterTLS show which cases.
   - **Decided (the maintainer, 2026-10-25):** both halves, staged.
     1. **Now: fail closed.** ktls's verify callback refuses any chain whose CA certificate carries nameConstraints,
-       which closes the bypass.
+       which closes the bypass. **Done in 0.2.0** (`ktls_ca_limits`).
     2. **Before 1.0: enforcement, as a carried patch offered upstream.**
        - The patch parses the extension and enforces dNSName, iPAddress, directoryName and rfc822Name constraints.
          It fails closed on any other name form.
@@ -340,7 +340,7 @@ offers.
 | Caller's verification hook | no | yes (`mbedtls_ssl_set_verify`) | `ServerCertVerifier` | `VerifyConnection` | verify callbacks | `custom_verify` |
 | Choice per handshake | certificate by SNI | `conf_cert_cb`, SNI callback | `ResolvesServerCert`, `Acceptor` | `GetCertificate`, `GetConfigForClient` | `cert_cb`, ClientHello callback | `select_certificate_cb`, credentials |
 | Suites, groups, sigalgs configurable | yes, to narrow (0.2.0) | yes | yes | TLS 1.2 suites and groups; no sigalgs | yes | yes, TLS 1.3 suites since 2026-08 |
-| Name constraints enforced | **no** | **no** | yes (webpki) | yes | yes | yes |
+| Name constraints enforced | **no**: a chain with any is refused (0.2.0) | **no** | yes (webpki) | yes | yes | yes |
 | Hostname falls back to the CN | opt-in (0.2.0) | yes | no | no | no, by default (4.1) | unconfirmed |
 | CRLs | yes, Listed / Complete | yes | opt-in | no revocation at all | opt-in | opt-in |
 | OS verifier | no (phase 12) | no | `rustls-platform-verifier` | Windows, macOS | Windows store URI only | no |

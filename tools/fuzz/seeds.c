@@ -285,10 +285,11 @@ int main(int argc, char **argv)
     fuzz_pair("s5-c0-retry", 5, 0, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
     fuzz_pair("s5-c6-retry-tickets", 5, 6, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
     fuzz_pair("s0-c12-narrow", 0, 12, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
+    fuzz_pair("s6-c14-ica-tls12", 6, 14, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
     fuzz_check_slots(baseline_slots, "seeds");
 
     static const char *const certs[] = { "ca.crt", "ca.der", "client.der", "server.crt", "server-ec.crt", "sni-cn.crt",
-                                         "sni-wild.crt", "cn-ip.crt", "expired.crt", "eku-ca.der", "server-sha1.crt",
+                                         "sni-wild.crt", "cn-ip.crt", "expired.crt", "eku-ca.der", "server-sha1.crt", "ica-nc.crt", "ica-nc-critical.crt",
                                          "server-sha224.crt", "server-sha384.crt" };
     for (size_t i = 0; i < sizeof certs / sizeof certs[0]; i++) fuzz_file_seed("fuzz_cert", certs[i], 0xFF, certs[i]);
     fuzz_file_seed("fuzz_load", "trust-pem", 0, "ca.crt");

@@ -34,6 +34,16 @@
 #                                OpenSSL's hashed-directory lookup names it
 #   empty.crl                    the CA's CRL before the revocation: lists nothing
 #   other-ca.crl                 an empty CRL from the untrusted CA, so a CRL set can lack the trusted CA's
+#   ica-*.crt                    intermediate CAs under ca.crt, each with limits on what it may issue:
+#     ica-plain                    none
+#     ica-tls                      extendedKeyUsage serverAuth and clientAuth
+#     ica-server                   extendedKeyUsage serverAuth
+#     ica-any                      extendedKeyUsage anyExtendedKeyUsage
+#     ica-email                    extendedKeyUsage emailProtection
+#     ica-nc                       nameConstraints, not critical, that exclude localhost
+#     ica-nc-critical              the same, marked critical
+#     ica-under-email              none of its own, but issued by ica-email
+#   via-ica-*-server / -client   a localhost server leaf and a client leaf from each, followed by the CAs above it
 #   ünïcode/                     ca.crt, client.crt, client.key and revoked.crl again, in a directory whose name is not
 #                                ASCII: a file loader must open a UTF-8 path on every platform
 #
@@ -48,7 +58,7 @@ DIR="$ROOT/out/test-certs"
 OPENSSL=${OPENSSL:-openssl}
 
 # Bump GENERATION when the set of files changes, so an older out/test-certs is regenerated rather than used.
-GENERATION=9
+GENERATION=10
 KEY_PASSWORD='kama-tls test key pw'
 if [ "$(cat "$DIR/.generation" 2>/dev/null)" = "$GENERATION" ] && [ "${1:-}" != "--force" ]; then
     exit 0
@@ -215,6 +225,41 @@ sed -e 's/^database = index.txt/database = other-index.txt/' -e 's/^certificate 
     -e 's/^private_key = ca.key/private_key = other-ca.key/' ca.cnf > other-ca-sign.cnf
 touch other-index.txt
 ossl ca -batch -config other-ca-sign.cnf -gencrl -crldays 3650 -out ../other-ca.crl
+
+# ica <name> <extendedKeyUsage or -> <nameConstraints or -> [issuer]: an intermediate CA, and a leaf of each kind from it.
+ica() {
+    issuer=${4:-ca}
+    { printf '[v3]\nbasicConstraints = critical, CA:TRUE\nkeyUsage = critical, keyCertSign, cRLSign\n'
+      [ "$2" = - ] || printf 'extendedKeyUsage = %s\n' "$2"
+      [ "$3" = - ] || printf 'nameConstraints = %s\n' "$3"; } > "$1.ext"
+    printf '[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = kama-tls %s\n' "$1" > "$1.cnf"
+    ossl ecparam -name prime256v1 -genkey -noout -out "$1.key"
+    ossl req -new -key "$1.key" -out "$1.csr" -config "$1.cnf"
+    ossl x509 -req -in "$1.csr" -CA "$issuer.crt" -CAkey "$issuer.key" -set_serial "0x$(ossl_serial)" -days 3650 -sha256 \
+        -extfile "$1.ext" -extensions v3 -out "$1.crt"
+    cat "$1.crt" > "$1.chain"
+    [ "$issuer" = ca ] || cat "$issuer.chain" >> "$1.chain"
+    for kind in server client; do
+        l="via-$1-$kind"
+        case $kind in server) cn=localhost ;; *) cn=tls-client ;; esac
+        printf '[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = %s\n' "$cn" > "$l.cnf"
+        ossl ecparam -name prime256v1 -genkey -noout -out "../$l.key"
+        ossl req -new -key "../$l.key" -out "$l.csr" -config "$l.cnf"
+        ossl x509 -req -in "$l.csr" -CA "$1.crt" -CAkey "$1.key" -set_serial "0x$(ossl_serial)" -days 825 -sha256 \
+            -extfile ca.cnf -extensions "$kind" -out "$l.leaf"
+        cat "$l.leaf" "$1.chain" > "../$l.crt"
+    done
+    cp "$1.crt" "../$1.crt"
+}
+ossl_serial() { "$OPENSSL" rand -hex 8 | sed 's/^./4/'; }
+ica ica-plain       -                      -
+ica ica-tls         serverAuth,clientAuth  -
+ica ica-server      serverAuth             -
+ica ica-any         anyExtendedKeyUsage    -
+ica ica-email       emailProtection        -
+ica ica-nc          -                      'excluded;DNS:localhost'
+ica ica-nc-critical -                      'critical,excluded;DNS:localhost'
+ica ica-under-email -                      -                                 ica-email
 
 cp ca.crt other-ca.crt eku-ca.crt ..
 mkdir -p ../ünïcode

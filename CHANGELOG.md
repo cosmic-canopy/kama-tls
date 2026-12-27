@@ -17,6 +17,16 @@ working and what to do about it.
   earlier version is affected. **If you cannot upgrade yet, allow a server TLS 1.2 only**, with
   `versions(min:, max:)`.
 
+- **A CA restricted to another use could issue for a server** (S-7, High). A CA certificate whose extendedKeyUsage allows
+  only mail, for example, could sign a certificate that `Verify::Full` accepted. Now every CA in a chain must allow the
+  use: serverAuth for a server's certificate, clientAuth for a client's. A CA with no extendedKeyUsage is not restricted.
+- **A CA limited to some names could issue for any name** (T3, High), when its nameConstraints were not marked critical. ktls
+  cannot enforce them yet, so it refuses every chain that has any, `TlsError::Certificate` with
+  `BADCERT_NAME_CONSTRAINTS`. Constraints marked critical were refused already.
+  - **What stops working:** a server or client whose chain has a CA with nameConstraints, the trusted root included. One
+    root in macOS's bundle has them: Hellenic Academic and Research Institutions RootCA 2011. Use a chain without them,
+    or wait for the version that enforces them.
+
 ### Fixed
 - **A server could choose an identity that its clients refuse** (S-5): one with only IP addresses in its subjectAltName, by
   its common name.
@@ -47,6 +57,7 @@ working and what to do about it.
 
 ### Added
 - `TlsConfig.commonNameFallback(on:)`, described above.
+- `BADCERT_NAME_CONSTRAINTS`, the flag for a CA with name constraints.
 - `TlsConfig.cipherSuites(only:)`, `groups(only:)` and `signatureAlgorithms(only:)` narrow the lists, with the enums
   `CipherSuite`, `NamedGroup` and `SignatureScheme`.
   - A protocol version that the lists leave nothing for is not offered.

@@ -1,0 +1,92 @@
+// What a CA certificate may not do: issue for a use its extendedKeyUsage leaves out, or issue at all when it carries
+// name constraints, which are refused until they can be enforced. Both roles, both versions, and at every depth, the
+// trust anchor included. tools/gen-certs.sh lists the CAs.
+import { tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion, tls::BADCERT_NAME_CONSTRAINTS,
+         tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
+         tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf };
+export { caLimitsTests };
+
+// MBEDTLS_X509_BADCERT_EXT_KEY_USAGE.
+comptime uint32 BADCERT_EXT_KEY_USAGE = 0x1000ui32;
+
+// The flags a certificate was refused with, by whichever side refused one: 0 for a completed handshake, all ones for
+// any other end.
+fn uint32 flagsOf(const ref Outcome o) {
+    return match (o) {
+        case Both: 0ui32;
+        case ClientFailed(error: e): match (e) { case Certificate(flags: f, reasons: r): f; case _: 0xFFFFFFFFui32; };
+        case ServerFailed(error: e): match (e) { case Certificate(flags: f, reasons: r): f; case _: 0xFFFFFFFFui32; };
+        case Stalled: 0xFFFFFFFFui32;
+    };
+}
+
+fn Outcome shake(const ref TlsConfig c, const ref TlsConfig s) {
+    string localhost = "localhost";
+    Result<Session, TlsError> made = connect(client: c, server: s, name: localhost);
+    Session p = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<Session>(msg: "session: ".concat(other: e.message())); };
+    return p.handshake();
+}
+
+fn TlsConfig server(const ref string cert) {
+    Result<TlsConfig, TlsError> made = serverConfig(certName: cert.concat(other: ".crt"), keyName: cert.concat(other: ".key"));
+    return match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "server config: ".concat(other: e.message())); };
+}
+
+fn TlsConfig client(Verify mode, const ref string trust, bool tls12) {
+    Result<TlsConfig, TlsError> made = clientConfig(mode: mode, caName: trust);
+    TlsConfig c = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "client config: ".concat(other: e.message())); };
+    if (tls12 && codeOf(r: c.versions(min: TlsVersion::Tls12, max: TlsVersion::Tls12)) != 0) { panic(msg: "versions"); }
+    return give c;
+}
+
+// A server presents the leaf from CA `ica`: refused with exactly `want`, or accepted when it is 0.
+fn int32 serverChain(Verify mode, const ref string trust, bool tls12, const ref string ica, uint32 want, const ref string what) {
+    TlsConfig c = client(mode: mode, trust: trust, tls12: tls12);
+    TlsConfig s = server(cert: "via-".concat(other: ica).concat(other: "-server"));
+    Outcome o = shake(c: c, s: s);
+    uint32 got = flagsOf(o: o);
+    return check(ok: got == want, what: what.concat(other: " (").concat(other: describe(o: o)).concat(other: ", flags ${got})"));
+}
+
+// A client presents the leaf from CA `ica` to a server that requires a certificate.
+fn int32 clientChain(const ref string ica, uint32 want, const ref string what) {
+    string ca = "ca.crt";
+    TlsConfig c = client(mode: Verify::Full, trust: ca, tls12: false);
+    string leaf = "via-".concat(other: ica).concat(other: "-client");
+    string crt = certPath(name: leaf.concat(other: ".crt")); string key = certPath(name: leaf.concat(other: ".key")); string nopw = "";
+    if (codeOf(r: c.identityFiles(certificate: crt, key: key, password: nopw)) != 0) { panic(msg: "client identity"); }
+    TlsConfig s = server(cert: "server");
+    string roots = certPath(name: ca);
+    if (codeOf(r: s.trustFile(path: roots)) != 0 || codeOf(r: s.verify(mode: Verify::Chain)) != 0) { panic(msg: "server trust"); }
+    Outcome o = shake(c: c, s: s);
+    uint32 got = flagsOf(o: o);
+    return check(ok: got == want, what: what.concat(other: " (").concat(other: describe(o: o)).concat(other: ", flags ${got})"));
+}
+
+fn int32 caLimitsTests() {
+    int32 f = 0;
+    string ca = "ca.crt";
+    // A server's chain, at a client.
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: false, ica: "ica-plain", want: 0ui32, what: "ca limits: a CA without limits issues for a server");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: false, ica: "ica-tls", want: 0ui32, what: "ca limits: one for TLS servers and clients does");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: false, ica: "ica-server", want: 0ui32, what: "ca limits: one for TLS servers does");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: false, ica: "ica-any", want: 0ui32, what: "ca limits: one for any use does");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: false, ica: "ica-email", want: BADCERT_EXT_KEY_USAGE, what: "ca limits: one for mail does not");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: true, ica: "ica-email", want: BADCERT_EXT_KEY_USAGE, what: "ca limits: nor under TLS 1.2");
+    f = f + serverChain(mode: Verify::Chain, trust: ca, tls12: false, ica: "ica-email", want: BADCERT_EXT_KEY_USAGE, what: "ca limits: nor under Chain");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: false, ica: "ica-under-email", want: BADCERT_EXT_KEY_USAGE, what: "ca limits: nor through a CA it issued without limits");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: false, ica: "ica-nc", want: BADCERT_NAME_CONSTRAINTS, what: "ca limits: name constraints that are not critical are refused");
+    f = f + serverChain(mode: Verify::Full, trust: ca, tls12: true, ica: "ica-nc", want: BADCERT_NAME_CONSTRAINTS, what: "ca limits: and under TLS 1.2");
+    f = f + serverChain(mode: Verify::Chain, trust: ca, tls12: false, ica: "ica-nc", want: BADCERT_NAME_CONSTRAINTS, what: "ca limits: and under Chain");
+    // The same CAs as the trust anchor itself.
+    f = f + serverChain(mode: Verify::Full, trust: "ica-plain.crt", tls12: false, ica: "ica-plain", want: 0ui32, what: "ca limits: an intermediate can be the trust anchor");
+    f = f + serverChain(mode: Verify::Full, trust: "ica-email.crt", tls12: false, ica: "ica-email", want: BADCERT_EXT_KEY_USAGE, what: "ca limits: a trust anchor for mail is refused");
+    f = f + serverChain(mode: Verify::Full, trust: "ica-nc.crt", tls12: false, ica: "ica-nc", want: BADCERT_NAME_CONSTRAINTS, what: "ca limits: a trust anchor with name constraints is refused");
+    // A client's chain, at a server.
+    f = f + clientChain(ica: "ica-plain", want: 0ui32, what: "ca limits: a CA without limits issues for a client");
+    f = f + clientChain(ica: "ica-tls", want: 0ui32, what: "ca limits: one for TLS servers and clients does too");
+    f = f + clientChain(ica: "ica-server", want: BADCERT_EXT_KEY_USAGE, what: "ca limits: one for TLS servers does not");
+    f = f + clientChain(ica: "ica-email", want: BADCERT_EXT_KEY_USAGE, what: "ca limits: nor one for mail");
+    f = f + clientChain(ica: "ica-nc", want: BADCERT_NAME_CONSTRAINTS, what: "ca limits: a client's chain with name constraints is refused");
+    return f;
+}

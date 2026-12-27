@@ -105,6 +105,8 @@ int32_t ktls_config_crl_complete(ktls_config *c, int32_t on);
 
 /* A verification flag of this package's own, beside Mbed TLS's MBEDTLS_X509_BADCERT_* bits. */
 #define KTLS_BADCERT_NO_CRL 0x01000000u
+/* A CA certificate in the chain, the trust anchor included, carries nameConstraints, which ktls does not enforce yet. */
+#define KTLS_BADCERT_NAME_CONSTRAINTS 0x02000000u
 
 /* ---- session ------------------------------------------------------------------------------------------ */
 typedef struct ktls_session ktls_session;

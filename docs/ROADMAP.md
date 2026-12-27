@@ -649,4 +649,4 @@ verifier knows more:
   Mbed TLS gains it. Post-quantum has a deadline instead (TRIAGE T4).
 - **Being fixed** (TRIAGE §6, decided 2026-10-25):
   - **A peer's TLS 1.3 KeyUpdate ends the connection**, and ktls never sends one (T2).
-  - **Name constraints are not enforced** (T3). A critical one fails the chain, and a non-critical one is ignored.
+  - **Name constraints are not enforced** (T3). Since 0.2.0 a chain that has any is refused, critical or not.

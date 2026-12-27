@@ -96,6 +96,9 @@ maintainer's word.
   - A server's identity choice asks `ktls_cert_covers` too. Keep one function, or a server serves what its clients refuse.
   - `Verify` in `src/tls.kama` states the rule for callers. Only an IP SAN names an address, as in OpenSSL's
     `X509_check_ip` and Go.
+- **Mbed TLS checks a CA's extendedKeyUsage nowhere, and skips a nameConstraints that is not critical.** So
+  `ktls_ca_limits` checks both, on every certificate above the leaf, the trust anchor included (S-7, T3). The rest of the
+  chain is Mbed TLS's to verify. When T3's patch enforces name constraints, `ktls_name_constrained` goes.
 - **A client's server name is read once, by `ktls_server_name`**, which takes off one trailing dot. SNI, the name check, the
   test for an IP literal and a ticket's binding all use that copy (`ktls_session.name`).
 - **Mbed TLS gets a name only to send as SNI.** It sends whatever it is given, an IP literal too, and RFC 6066 forbids one. It

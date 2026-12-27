@@ -117,7 +117,7 @@ Revocation is CRLs. Each is revisited when Mbed TLS gains it.
 
 **Being fixed:**
 - A peer's TLS 1.3 KeyUpdate ends the connection.
-- Name constraints in a CA certificate are not enforced.
+- Name constraints in a CA certificate are not enforced. Until they are, a chain that has any is refused.
 
 The [ROADMAP](https://github.com/cosmic-canopy/kama-tls/blob/main/docs/ROADMAP.md) has the details and the plan.
 
