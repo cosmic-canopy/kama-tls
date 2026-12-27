@@ -1,6 +1,6 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.1.9 is the published version, and 0.2.0 on `main` is the next to publish.
+**Start here (2026-12-27).** 0.2.0 is the published version (2026-12-27).
 1. **0.1.10 is skipped** (the maintainer, 2026-12-27). It was Mbed TLS 4.1.2 alone (SECURITY_AUDIT.md S-15), it was never
    tagged or published, and 0.2.0 holds its changes. Where these documents say 0.1.10, they mean that build.
    - A dependency on `^0.1.0` does not take 0.2.0, so each package that has one needs its range raised to get the fixes.
@@ -18,8 +18,7 @@
    - An independent review of the branch found S-19, S-20 and two wrong comments. All are fixed.
    - **CI on `5affcda`** (2026-12-27): Windows x86-64, Linux x86-64 and x509-limbo passed. macOS got no runner, as on
      the run before it, so that run shows as failed too.
-   - **What is left:** publishing, which is the maintainer's step. Once it is out, date the CHANGELOG's heading and update
-     the version named above.
+   - **Published 2026-12-27**, tag `v0.2.0`, on kama 0.9.1331's release after its gate passed there and on 0.9.1073.
 3. **T13's step 1 with S-1 and S-2**, a patch release after 0.2.0.
 4. **The audit's next tool**, the TCP server for tlsfuzzer, and areas A to K.
 5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
