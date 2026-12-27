@@ -19,13 +19,14 @@
 # Only `.c` and `.h` files are copied from those directories (plus the two LICENSEs). The build machinery,
 # tests, programs and docs are not.
 #
-# What does NOT land, and why. These are the three optional drivers, each off in this package's
+# What does NOT land, and why. These are the optional drivers, each off in this package's
 # configuration. Every reference to them in the kept code is behind the config macro that enables it, and
 # csrc/ktls_crypto_user_config.h refuses a build that turns one on.
 #   drivers/everest   HACL* X25519 (MBEDTLS_ECDH_VARIANT_EVEREST_ENABLED). The builtin X25519 is used.
 #                     Its files are Apache-2.0 only, not the project's dual license.
 #   drivers/p256-m    the minimal P-256 driver (MBEDTLS_PSA_P256M_DRIVER_ENABLED). The builtin ECC is used.
 #   drivers/pqcp      ML-DSA post-quantum signatures (TF_PSA_CRYPTO_PQCP_MLDSA_ENABLED). Not needed for TLS.
+#                     4.1.1's tarball had it and 4.1.2's does not, so VENDORED lists what the tarball held.
 # So every vendored source file carries `SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-or-later`, and this
 # package takes it under Apache-2.0. The script checks that too.
 #
@@ -37,8 +38,8 @@
 # hand-written and left alone. Needs python3 for that JSON edit.
 set -eu
 
-VERSION=4.1.1
-SHA256=3359a349e23db3d5536fcee032ae7b2ecbfc08972fab643089b5cbf2a375c98c
+VERSION=4.1.2
+SHA256=392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126
 URL="https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${VERSION}/mbedtls-${VERSION}.tar.bz2"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -109,9 +110,10 @@ if [ -n "$dups" ]; then
     exit 1
 fi
 
+skipped=$(cd "$src/tf-psa-crypto/drivers" && for d in */; do [ "$d" = builtin/ ] || printf 'drivers/%s ' "${d%/}"; done)
 count=$(cd "$ROOT" && find third_party/mbedtls -name '*.c' | wc -l | tr -d ' ')
-printf 'Mbed TLS %s (with its bundled TF-PSA-Crypto)\n%s\nsha256 %s\n\nKept, byte-identical to the release (.c and .h only, plus both LICENSE files):\n  %s\nNot vendored (optional drivers, off in this package'"'"'s configuration): drivers/everest, drivers/p256-m, drivers/pqcp\n' \
-    "$VERSION" "$URL" "$SHA256" "$(echo $KEEP)" > "$DEST/VENDORED"
+printf 'Mbed TLS %s (with its bundled TF-PSA-Crypto)\n%s\nsha256 %s\n\nKept, byte-identical to the release (.c and .h only, plus both LICENSE files):\n  %s\nNot vendored (optional drivers, off in this package'"'"'s configuration): %s\n' \
+    "$VERSION" "$URL" "$SHA256" "$(echo $KEEP)" "${skipped% }" > "$DEST/VENDORED"
 
 python3 - "$ROOT" <<'EOF'
 import json, os, re, sys

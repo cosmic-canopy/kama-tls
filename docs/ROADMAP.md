@@ -282,7 +282,7 @@ section, tests in `tests/`, the gate on every platform the package then supports
   running a full handshake, so a wrongly keyed pool shows up at once. An expired ticket is not a mismatch; it gives a
   full handshake, which `resumed()` reports.
 - **A server that verifies or asks for client certificates cannot issue tickets** (-5, whichever is set first).
-  Mbed TLS 4.1.1's TLS 1.3 ticket holds no peer certificate, so a resumed server stream would not know its client.
+  Mbed TLS 4.1.2's TLS 1.3 ticket holds no peer certificate, so a resumed server stream would not know its client.
   OpenSSL, Go and rustls carry the client's certificate in the ticket (Go also re-checks its expiry when resuming).
   Matching them means ktls sealing its own tickets in place of `ssl_ticket.c`: a later phase, when someone needs
   resumption with client certificates. Until then such a server runs a full handshake every time, as it did.
@@ -312,9 +312,9 @@ section, tests in `tests/`, the gate on every platform the package then supports
   1.3.
 - `TlsStream.resumed()`, on both sides.
 
-**What the vendored Mbed TLS 4.1.1 does, and what ktls does about it.**
+**What the vendored Mbed TLS does, and what ktls does about it** (4.1.1, checked again on 4.1.2)**.**
 1. **The client always signals a ticket.** `mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets`, which this
-   section once planned to call, does not exist in 4.1.1.
+   section once planned to call, does not exist in 4.1.2 either.
 2. **A ticket is held before it is processed.** A client's `mbedtls_ssl_read` reads the NewSessionTicket record, holds
    it, and answers WANT_READ (`ssl_msg.c`); only the next read or write processes it, answering
    `RECEIVED_NEW_SESSION_TICKET`. `ktls_read` passed that WANT_READ on, so the stream waited on the transport for
@@ -342,7 +342,8 @@ section, tests in `tests/`, the gate on every platform the package then supports
    callbacks for both versions and hands them the ticket context, not the session. So `ktls_handshake` records the
    session it is stepping in a thread-local (`ktls_stepping`), `ktls_accept_ticket` refuses a ticket unless that
    handshake is TLS 1.3 and the ticket's session is too, and `ktls_issue_ticket` seals only a TLS 1.3 session. A TLS 1.2
-   server whose callback declines sends an empty ticket, as RFC 5077 allows.
+   server whose callback declines sends an empty ticket, as RFC 5077 allows. Since 4.1.2 Mbed TLS refuses a TLS 1.3
+   ticket in a TLS 1.2 handshake itself (CVE-2026-93831), and ktls keeps its own check.
 7. **Pure PSK is compiled out**: `#undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED` in
    `csrc/ktls_mbedtls_user_config.h`, so no configuration can negotiate it. A server sets EPHEMERAL | PSK_EPHEMERAL; a
    client EPHEMERAL alone until it opts in. `ktls.c` has an `#error` if psk_ke or `MBEDTLS_SSL_EARLY_DATA` is ever on,
@@ -528,9 +529,10 @@ kama passes `-msimd128`). `kama run` refuses a wasm target, so the leg builds an
 **Read on 2026-10-22, in kama 0.9.719's driver and docs and in the vendored sources. Nothing has been built yet.**
 Settle each one by building:
 - **Entropy comes from `/dev/random`.**
-  - Mbed TLS's builtin source (`tf-psa-crypto/platform/platform_util.c`) has a getrandom branch for Linux with glibc
-    and for FreeBSD, a sysctl one for NetBSD, and BCryptGenRandom for Windows. It has no getentropy branch.
-    Emscripten defines `__unix__`, so it counts as Unix-like, and matches none of them.
+  - Mbed TLS's builtin source (`tf-psa-crypto/platform/platform_util.c`) has a getrandom branch for Linux with
+    `<sys/syscall.h>` (only glibc before Mbed TLS 4.1.2) and for FreeBSD, a sysctl one for NetBSD, and BCryptGenRandom
+    for Windows. It has no getentropy branch. Emscripten defines `__unix__`, so it counts as Unix-like, and matches none
+    of them.
   - So it falls back to `fopen(MBEDTLS_PLATFORM_DEV_RANDOM)`, whose default is `"/dev/random"` (`mbedtls/platform.h`),
     through emscripten's virtual filesystem. Emscripten backs that device with the host's random source, and it is
     there only while the filesystem is linked in.
@@ -636,7 +638,7 @@ verifier knows more:
   session and connect again.
 - **A server that asks for client certificates issues no session tickets.** OpenSSL keeps the client's certificate in
   its tickets; Mbed TLS's TLS 1.3 ticket has no room for it (see [Session resumption](#session-resumption)).
-- **What Mbed TLS 4.1.1 does not have is not offered:**
+- **What Mbed TLS 4.1.2 does not have is not offered:**
   - OCSP stapling;
   - certificate compression;
   - ECH;
@@ -650,3 +652,4 @@ verifier knows more:
   - **A peer's TLS 1.3 KeyUpdate ends the connection**, and ktls never sends one (T2).
   - **Name constraints are not enforced** (T3). A critical one fails the chain, and a non-critical one is ignored.
   - **A host name falls back to the certificate's CN** when it has no SAN (T11).
+  - **A host name with an underscore never matches a certificate's SANs**, since Mbed TLS 4.1.2 (S-15).

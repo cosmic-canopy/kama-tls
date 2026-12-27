@@ -44,7 +44,6 @@ accepts rfc5280::nc::permitted-dns-match-noncritical         S-9: a non-critical
 accepts rfc5280::nc::not-allowed-in-ee-noncritical           S-9
 accepts rfc5280::pc::ica-noncritical-pc                      S-9
 accepts rfc5280::san::noncritical-with-empty-subject         S-9
-accepts rfc5280::san::underscore-dns                         S-9
 accepts rfc5280::serial::too-long                            S-9
 accepts rfc5280::serial::zero                                S-9
 accepts rfc5280::ski::root-missing-ski                       S-9
@@ -53,6 +52,7 @@ accepts rfc5280::root-non-critical-basic-constraints         S-9
 accepts rfc5280::leaf-ku-keycertsign                         S-9
 accepts webpki::aki::root-with-aki-all-fields                S-9
 accepts webpki::aki::root-with-aki-ski-mismatch              S-9
+accepts webpki::aki::root-with-aki-missing-keyidentifier     S-9
 accepts webpki::cn::ipv4-hex-mismatch                        S-9
 accepts webpki::cn::ipv4-leading-zeros-mismatch              S-9
 accepts webpki::cn::ipv6-uppercase-mismatch                  S-9

@@ -17,9 +17,9 @@
 #undef MBEDTLS_PSA_BUILTIN_GET_ENTROPY
 #define MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG
 
-/* A fixed clock. A TLS 1.2 hello random starts with mbedtls_time (ssl_client.c:719-729, ssl_tls12_server.c:2014-2017),
-   ticket keys rotate by it (ssl_ticket.c:113-120), and ticket ages are mbedtls_ms_time (ssl_tls13_client.c:936,
-   ssl_tls13_server.c:260). mbedtls_time becomes a pointer the harness sets (platform.c:223-244); mbedtls_ms_time is a
+/* A fixed clock. A TLS 1.2 hello random starts with mbedtls_time (ssl_client.c:717-727, ssl_tls12_server.c:2089-2092),
+   ticket keys rotate by it (ssl_ticket.c:113-120), and ticket ages are mbedtls_ms_time (ssl_tls13_client.c:938,
+   ssl_tls13_server.c:270). mbedtls_time becomes a pointer the harness sets (platform.c:223-244); mbedtls_ms_time is a
    function the harness defines, and platform_util.c then compiles none (crypto_config.h:294). */
 #define MBEDTLS_PLATFORM_TIME_ALT
 #define MBEDTLS_PLATFORM_MS_TIME_ALT

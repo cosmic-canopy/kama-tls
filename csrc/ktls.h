@@ -13,7 +13,7 @@
    failed with. Cheap after the first call — an acquire load. */
 int32_t ktls_init(void);
 
-/* The linked Mbed TLS version ("4.1.1"), as the bytes kama's string constructor takes, and a strlen for it. */
+/* The linked Mbed TLS version ("4.1.2"), as the bytes kama's string constructor takes, and a strlen for it. */
 const uint8_t *ktls_version(void);
 size_t ktls_strlen(const uint8_t *s);
 

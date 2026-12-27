@@ -23,12 +23,12 @@ maintainer's word.
   pkg search` and registry.kama-lang.org read. `kama publish` copies them into the version's index entry, and an
   entry is write-once, so a change reaches the registry only with a new version. The keys are new in kama
   0.9.523, and `kama publish` refuses them under a lower `"kama"` floor.
-- **Mbed TLS is vendored, never linked.** `tools/vendor-mbedtls.sh` pins one release, `mbedtls-4.1.1.tar.bz2`
+- **Mbed TLS is vendored, never linked.** `tools/vendor-mbedtls.sh` pins one release, `mbedtls-4.1.2.tar.bz2`
   with its bundled TF-PSA-Crypto, by SHA256. It owns `third_party/mbedtls/` and the generated `csources`
   and `cincludes` blocks of `kama.json`, so do not hand-edit any of them. The release tarball carries the
   generated sources, so no Python/CMake step runs.
-  - Only `.c`/`.h` files from the library directories are kept, byte-identical. The three optional
-    drivers (everest, p256-m, pqcp) are left out.
+  - Only `.c`/`.h` files from the library directories are kept, byte-identical. The optional
+    drivers (everest, p256-m, and pqcp in a release that has it) are left out.
   - The script fails on a license other than `Apache-2.0 OR GPL-2.0-or-later`, and on two include-path
     directories sharing a header name.
 - **The configuration is upstream's default plus this package's deltas.** `cflags` set
@@ -50,7 +50,7 @@ maintainer's word.
   - a `_Static_assert` per size kama spells as a literal.
 
   Entropy is Mbed TLS's builtin source (`tf-psa-crypto/platform/platform_util.c`): the getrandom syscall on Linux
-  with glibc, BCryptGenRandom on Windows, and `fopen("/dev/random")` on every other Unix-like system, macOS and
+  (glibc and musl alike), BCryptGenRandom on Windows, and `fopen("/dev/random")` on every other Unix-like system, macOS and
   emscripten among them.
 
   Its C symbols are `ktls_…`, because `kama_…` is reserved.

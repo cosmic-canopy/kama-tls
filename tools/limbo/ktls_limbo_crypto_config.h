@@ -7,7 +7,7 @@
 #include "ktls_crypto_user_config.h"
 
 /* Each testcase names its own validation time, and X.509 verification reads the clock once, through mbedtls_time
-   (x509_crt.c:2506-2510). This makes mbedtls_time a pointer that mbedtls_platform_set_time sets (platform.c:223-244).
+   (x509_crt.c:2518-2522). This makes mbedtls_time a pointer that mbedtls_platform_set_time sets (platform.c:223-244).
    It starts as `time` (mbedtls/platform.h:80-81). */
 #define MBEDTLS_PLATFORM_TIME_ALT
 

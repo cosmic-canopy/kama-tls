@@ -136,7 +136,7 @@ unsafe fn Result<Unit, TlsError> ready() {
     return Result::Ok(value: Unit::Unit);
 }
 
-// The Mbed TLS version this package was built with, e.g. "4.1.1".
+// The Mbed TLS version this package was built with, e.g. "4.1.2".
 unsafe fn string version() {
     UnsafeConstPtr<uint8> v = ktls_version();
     return kama_string_from_raw(src: v, start: 0, len: cast<isize>(ktls_strlen(s: v)));

@@ -24,7 +24,7 @@ deleted when the gap closes.
 ### KTLS-4 · MED · A package cannot choose the optimization level of its own `csources`
 
 **What.** In a `--release` build, the vendored C is compiled with the consumer's release flags, which are
-`-O3 -DNDEBUG -ffunction-sections -fdata-sections`. Mbed TLS's SECURITY.md (4.1.1) recommends `-O2` or `-Os` for
+`-O3 -DNDEBUG -ffunction-sections -fdata-sections`. Mbed TLS's SECURITY.md (4.1.2) recommends `-O2` or `-Os` for
 its constant-time code, and calls `-O3` "still likely to be safe but … less scrutinized".
 
 The package cannot ask for `-O2` for itself:

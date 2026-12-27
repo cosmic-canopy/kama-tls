@@ -12,7 +12,7 @@
      literal, or chain-only (Verify::Chain) when the testcase names no peer; the trusted certificates as one PEM
      bundle, as trustFile or SSL_CERT_FILE would load them; each CRL, with the Complete rule (OpenSSL's CRL_CHECK_ALL,
      which x509-limbo's OpenSSL harness sets). Then a session, exactly as a caller would make one.
-   - The chain as the TLS 1.3 handshake parses it (ssl_tls13_generic.c:521-570): the peer certificate first, then the
+   - The chain as the TLS 1.3 handshake parses it (ssl_tls13_generic.c:522-571): the peer certificate first, then the
      intermediates, into the session's own peer chain, a certificate under 128 bytes or of 64 KiB and over refused,
      one with an unknown algorithm skipped.
    - The verdict from mbedtls_ssl_verify_certificate (ssl_tls.c), the handshake's verify step: the trust chain, the
@@ -273,7 +273,7 @@ static void limbo_run(const json *tc, int crl_complete, limbo_outcome *o)
         goto done;
     }
 
-    /* As the TLS 1.3 handshake takes the server's Certificate message (ssl_tls13_generic.c:487-570). */
+    /* As the TLS 1.3 handshake takes the server's Certificate message (ssl_tls13_generic.c:488-571). */
     size_t list = 0;
     for (size_t i = 0; i < nder; i++) {
         const char *pem = i == 0 ? peer : json_string(json_at(inter, i - 1));
@@ -304,7 +304,7 @@ static void limbo_run(const json *tc, int crl_complete, limbo_outcome *o)
     }
 
     if (s->ssl.tls_version != MBEDTLS_SSL_VERSION_TLS1_3 || s->ssl.conf->endpoint != MBEDTLS_SSL_IS_CLIENT) {
-        /* Under TLS 1.2 the usage check reads the ciphersuite, which is NULL here (ssl_tls.c:8657-8661). */
+        /* Under TLS 1.2 the usage check reads the ciphersuite, which is NULL here (ssl_tls.c:8779-8783). */
         limbo_internal(o, "the session is not a TLS 1.3 client");
         goto done;
     }
@@ -327,7 +327,7 @@ static void limbo_run(const json *tc, int crl_complete, limbo_outcome *o)
     if (trust_rc > 0) limbo_note(o, "note: %d trusted certificate(s) skipped", (int)trust_rc);
     if (skipped > 0) limbo_note(o, "note: %d certificate(s) with an unknown algorithm skipped", skipped);
     /* A server would send its own chain, not x509-limbo's whole pool of intermediates, so these are notes, not
-       verdicts. Mbed TLS refuses a certificate list of 64 KiB or more (ssl_tls13_generic.c:488), and cannot reassemble
+       verdicts. Mbed TLS refuses a certificate list of 64 KiB or more (ssl_tls13_generic.c:489), and cannot reassemble
        a handshake message larger than its input buffer (ssl_msg.c:3113). */
     if (list >= 0x10000) limbo_note(o, "note: size: the certificate list is %zu bytes, over 65535", list);
     else if (8 + list > MBEDTLS_SSL_IN_CONTENT_LEN)

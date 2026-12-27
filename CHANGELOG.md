@@ -4,6 +4,36 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [SemVer](https://semver.org/). In 0.x, a minor bump may break.
 
+## [Unreleased]
+
+Needs **kama ≥ 0.9.1073**, and so do its tests.
+
+### Security
+- **Mbed TLS 4.1.2**, up from 4.1.1. Its release fixes 22 security advisories, and these reach this package:
+  - **CVE-2026-115490: a client could finish a TLS 1.3 handshake with no key exchange.** It affects a client that allows
+    both TLS 1.2 and 1.3, which is the default. A malicious server could make it skip the key exchange, and then anyone
+    who recorded the connection can read it. The server still had to prove its certificate, so under `Verify::Full` it
+    could not pass for another. **If you cannot upgrade yet, allow a client one version only**, with
+    `versions(min:, max:)`.
+  - CVE-2026-90471 and CVE-2026-93777: under TLS 1.2, limits on groups and signature algorithms were not enforced.
+  - CVE-2026-90475: loading a CRL that failed for lack of memory could drop a CRL already loaded.
+  - CVE-2026-93843: a TLS 1.3 handshake that failed for lack of memory leaked a key.
+  - CVE-2026-50582: an encrypted private key could ask for unbounded work to decrypt it.
+  - CVE-2026-115493, CVE-2026-93833, CVE-2026-93835 and CVE-2026-93842: side channels in AES, GCM, unauthenticated
+    ciphers and elliptic curves, for an attacker on the same machine.
+- **Documented by Mbed TLS and not fixed: CVE-2026-116462.** A CRL's issuer is compared with the CA's name byte for
+  byte. Under `Revocation::Listed`, a CRL that encodes the same name differently is not applied, and nothing says so.
+  `Revocation::Complete` refuses such a chain.
+
+### Changed
+- **A host name with an underscore no longer matches a certificate's SANs**, even when the certificate lists it. So
+  `Verify::Full` refuses `foo_bar.example.com`. This is Mbed TLS 4.1.2's rule, and 0.2.0 will accept such names again.
+- An encrypted private key that asks for more than 10,000,000 PBKDF2 iterations is refused.
+- Two kinds of certificate that were refused now parse: one with an empty authorityKeyIdentifier, and one whose
+  basicConstraints has a path length without the CA flag, which is not a CA.
+- On Linux with musl, the random generator is seeded by the getrandom system call, as it is with glibc, and no longer
+  from `/dev/random`.
+
 ## [0.1.9] — 2026-12-05
 
 Needs **kama ≥ 0.9.1073**, and so do its tests.

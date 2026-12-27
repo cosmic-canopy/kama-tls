@@ -3,7 +3,8 @@
 // in its own isolate — so they run anywhere `tools/test.sh` runs, debug and release. A failing case prints
 // its name, so the log says WHICH, not just that.
 import { core::println, tls::TlsError, tls::ready, tls::version, tls_tests::handshakeTests, tls_tests::streamTests, tls_tests::tcpTests, tls_tests::wordsTests, tls_tests::certificateTests, tls_tests::revocationTests, tls_tests::requestTests, tls_tests::identityTests, tls_tests::identitiesTests, tls_tests::keylogTests, tls_tests::sharedTests,
-         tls_tests::windowsTests, tls_tests::resumptionTests, tls_tests::sharedTicketTests };
+         tls_tests::windowsTests, tls_tests::resumptionTests, tls_tests::sharedTicketTests,
+         tls_tests::serverHelloTests };
 export { check, fail };
 
 fn int32 check(bool ok, string what) {
@@ -25,7 +26,7 @@ fn int32 vendoringTests() {
     bool ok2 = match (again) { case Ok(value: u): true; case Err(error: e): false; };
     f = f + check(ok: ok2, what: "vendoring: a second ready() is a no-op success");
     string v = version();
-    f = f + check(ok: v.equals(other: "4.1.1"), what: "vendoring: the linked Mbed TLS is the pinned 4.1.1");
+    f = f + check(ok: v.equals(other: "4.1.2"), what: "vendoring: the linked Mbed TLS is the pinned 4.1.2");
     return f;
 }
 
@@ -46,6 +47,7 @@ fn uint8 main() {
     failed = failed + windowsTests();
     failed = failed + resumptionTests();
     failed = failed + sharedTicketTests();
+    failed = failed + serverHelloTests();
     if (failed != 0) { println(s: "tls tests: ${failed} failed"); return 1; }
     string v = version();
     println(s: "tls tests: OK (Mbed TLS ${v})");

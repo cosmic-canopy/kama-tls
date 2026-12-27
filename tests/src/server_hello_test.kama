@@ -1,0 +1,95 @@
+// A hand-made ServerHello, for what no honest server sends (SECURITY_AUDIT.md S-15, CVE-2026-115490). A client that
+// allows TLS 1.2 and 1.3 reads a ServerHello without supported_versions as a TLS 1.2 one. Up to Mbed TLS 4.1.1 it then
+// took TLS 1.3 from the message's legacy_version field (0x0304), past the step that derives the handshake's keys, and
+// went on to finish a handshake whose keys anyone could compute.
+import { std::io::IoError, std::io::writeAll, std::collections::DynamicArray, std::collections::FixedArray,
+         tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress,
+         tls_tests::check, tls_tests::fail, tls_tests::PipeEnd, tls_tests::pipePair, tls_tests::clientConfig };
+export { serverHelloTests };
+
+comptime int32 BAD_PROTOCOL_VERSION = -28288;   // MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION, -0x6E80
+
+// Where a ClientHello record's session id length is: past the record header (5), the handshake header (4), the version
+// (2) and the random (32).
+comptime isize SESSION_ID_AT = 43;
+
+// The answer to `hello`: a ServerHello whose legacy_version is 0x03 `minor`, echoing the session id, choosing the suite
+// `suiteHigh` `suiteLow`, and with no extensions at all.
+fn DynamicArray<uint8> serverHello(const ref DynamicArray<uint8> hello, uint8 minor, uint8 suiteHigh, uint8 suiteLow) {
+    isize idLen = cast<isize>(hello[SESSION_ID_AT]);
+    isize bodyLen = 2 + 32 + 1 + idLen + 2 + 1;
+    DynamicArray<uint8> m = DynamicArray.empty();
+    m.add(item: 22ui8); m.add(item: 3ui8); m.add(item: 3ui8);                    // a handshake record
+    m.add(item: 0ui8); m.add(item: cast<uint8>(bodyLen + 4));
+    m.add(item: 2ui8); m.add(item: 0ui8); m.add(item: 0ui8); m.add(item: cast<uint8>(bodyLen));   // ServerHello
+    m.add(item: 3ui8); m.add(item: minor);
+    isize i = 0;
+    while (i < 32) { m.add(item: 90ui8); i = i + 1; }                            // the random, no downgrade sentinel
+    i = 0;
+    while (i <= idLen) { m.add(item: hello[SESSION_ID_AT + i]); i = i + 1; }     // the session id, behind its length
+    m.add(item: suiteHigh); m.add(item: suiteLow);
+    m.add(item: 0ui8);                                                           // no compression
+    return m;
+}
+
+type enum Answer { WentOn, Refused(int32 code), Other(string why) }
+
+fn string told(const ref Answer a) {
+    return match (a) { case WentOn: "went on"; case Refused(code: c): "refused with ${c}"; case Other(why: w): copy w; };
+}
+
+// What a verifying client allowing `min` to `max` makes of that ServerHello.
+fn Answer answerTo(TlsVersion min, TlsVersion max, uint8 minor, uint8 suiteHigh, uint8 suiteLow) {
+    string ca = "ca.crt";
+    string localhost = "localhost";
+    Result<TlsConfig, TlsError> made = clientConfig(mode: Verify::Full, caName: ca);
+    TlsConfig config = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "client config"); };
+    Result<Unit, TlsError> limited = config.versions(min: min, max: max);
+    match (give limited) { case Ok(value: u): { } case Err(error: e): { return Answer::Other(why: e.message()); } };
+
+    DynamicArray<PipeEnd> ends = pipePair();
+    Optional<PipeEnd> sb = ends.pop();
+    Optional<PipeEnd> ca2 = ends.pop();
+    PipeEnd server = match (give sb) { case Some(value: x): give x; case None: fail::<PipeEnd>(msg: "pipe"); };
+    PipeEnd near = match (give ca2) { case Some(value: x): give x; case None: fail::<PipeEnd>(msg: "pipe"); };
+    Result<TlsStream<PipeEnd>, TlsError> cs = TlsStream::<PipeEnd>.client(inner: give near, config: config, serverName: localhost);
+    TlsStream<PipeEnd> client = match (give cs) { case Ok(value: x): give x; case Err(error: e): fail::<TlsStream<PipeEnd>>(msg: "client stream"); };
+
+    Result<Progress, TlsError> sent = client.handshake();   // writes the ClientHello, then waits for an answer
+    FixedArray<uint8> buf = FixedArray.make(size: 17408);
+    Result<isize, IoError> r = server.read(into: buf.viewMut());
+    isize n = match (r) { case Ok(value: k): k; case Err(error: e): 0; };
+    if (n <= SESSION_ID_AT) { return Answer::Other(why: "no ClientHello"); }
+    DynamicArray<uint8> hello = DynamicArray.withCapacity(capacity: n);
+    isize i = 0;
+    while (i < n) { hello.add(item: buf[i]); i = i + 1; }
+
+    DynamicArray<uint8> answer = serverHello(hello: hello, minor: minor, suiteHigh: suiteHigh, suiteLow: suiteLow);
+    Result<Unit, IoError> w = writeAll(w: server, bytes: answer.view());
+    match (w) { case Ok(value: u): { } case Err(error: e): { return Answer::Other(why: "the pipe refused the ServerHello"); } };
+    Result<Progress, TlsError> next = client.handshake();
+    return match (give next) {
+        case Ok(value: p): match (p) { case WantRead: Answer::WentOn; case _: Answer::Other(why: "did not wait for more"); };
+        case Err(error: e): match (e) { case Handshake(code: c, detail: d): Answer::Refused(code: c); case _: Answer::Other(why: e.message()); };
+    };
+}
+
+fn bool isRefused(const ref Answer a) { return match (a) { case Refused(code: c): true; case _: false; }; }
+
+fn int32 serverHelloTests() {
+    int32 f = 0;
+    // TLS_AES_128_GCM_SHA256 (0x1301) under legacy_version 0x0304.
+    Answer both = answerTo(min: TlsVersion::Tls12, max: TlsVersion::Tls13, minor: 4ui8, suiteHigh: 19ui8, suiteLow: 1ui8);
+    bool refused = match (both) { case Refused(code: c): c == BAD_PROTOCOL_VERSION; case _: false; };
+    f = f + check(ok: refused, what: "server hello: TLS 1.3 in legacy_version, without supported_versions, is refused (".concat(other: told(a: both)).concat(other: ")"));
+    // The same message as an honest TLS 1.2 server's, choosing TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 (0xC02F): the
+    // client goes on to wait for the certificate, so the refusal above is about the version and not the message's form.
+    Answer honest = answerTo(min: TlsVersion::Tls12, max: TlsVersion::Tls13, minor: 3ui8, suiteHigh: 192ui8, suiteLow: 47ui8);
+    bool wentOn = match (honest) { case WentOn: true; case _: false; };
+    f = f + check(ok: wentOn, what: "server hello: the same message for TLS 1.2 is accepted (".concat(other: told(a: honest)).concat(other: ")"));
+    Answer only12 = answerTo(min: TlsVersion::Tls12, max: TlsVersion::Tls12, minor: 4ui8, suiteHigh: 19ui8, suiteLow: 1ui8);
+    f = f + check(ok: isRefused(a: only12), what: "server hello: a client pinned to TLS 1.2 refuses it (".concat(other: told(a: only12)).concat(other: ")"));
+    Answer only13 = answerTo(min: TlsVersion::Tls13, max: TlsVersion::Tls13, minor: 4ui8, suiteHigh: 19ui8, suiteLow: 1ui8);
+    f = f + check(ok: isRefused(a: only13), what: "server hello: a client pinned to TLS 1.3 refuses it (".concat(other: told(a: only13)).concat(other: ")"));
+    return f;
+}

@@ -80,8 +80,8 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
     permit the name, so accepting them is not T3.
   - So the fail-closed step needs a regression test of its own: a CA whose non-critical constraint excludes the name,
     from `tools/gen-certs.sh`. After the enforcement patch, the 9,491 BetterTLS testcases become the evidence.
-- **The fail-closed step cannot test Mbed TLS's bit.** `MBEDTLS_X509_EXT_NAME_CONSTRAINTS` (`x509.h:176`) is never set,
-  because the OID is not in Mbed TLS's table, and only a known OID sets its bit (`x509_crt.c:936-965`).
+- **The fail-closed step cannot test Mbed TLS's bit.** `MBEDTLS_X509_EXT_NAME_CONSTRAINTS` (`x509.h:179`) is never set,
+  because the OID is not in Mbed TLS's table, and only a known OID sets its bit (`x509_crt.c:948-977`).
   - So the check scans the certificate's raw extensions (`crt->v3_ext`) for 2.5.29.30.
   - A trust anchor with a critical constraint is skipped while loading, and only the count of skipped certificates
     says so.
@@ -137,7 +137,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 - **Evidence:** `ktls_identity_covers` (`csrc/ktls.c:865-883`), which scores identities for the SNI name, falls back
   to the subject CNs when the leaf has no *dNSName* SAN. Mbed TLS's name check, which a ktls client runs, falls back
-  to the CNs only when the certificate has no SAN extension at all (`x509_crt.c:2963-2985`).
+  to the CNs only when the certificate has no SAN extension at all (`x509_crt.c:3051-3096`).
 - **Reach:** a server holding several identities, one of them a certificate with IP SANs only and a host name in its
   CN. A client asking for that name is served the certificate, and a ktls client then refuses it. Read on
   2026-10-26, not run.
@@ -150,7 +150,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 - **Evidence:** in Mbed TLS 4, `MBEDTLS_ERROR_ADD` keeps only the low-level code (`error_common.h:66-73`). So a
   certificate with a critical extension Mbed TLS does not know (nameConstraints among them) is refused with
-  `MBEDTLS_ERR_ASN1_UNEXPECTED_TAG` alone (`x509_crt.c:952-955`).
+  `MBEDTLS_ERR_ASN1_UNEXPECTED_TAG` alone (`x509_crt.c:964-967`).
   - `mbedtls_strerror` has no text for TF-PSA-Crypto's ASN.1 codes, and `ktls_known_text` has none either. So
     `ktls_error_text` gives "UNKNOWN ERROR CODE (0062)".
   - It is the text of 9,406 of the 9,802 x509-limbo answers, for certificates, trust anchors and CRLs alike.
@@ -164,7 +164,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 - **Evidence:** x509-limbo, 2026-10-26: `bettertls::pathbuilding::tc5`, `tc12`, `tc38`, `tc71` and `tc77` are accepted.
   The only path of each runs through an intermediate whose EKU is E-mail Protection.
-  - Mbed TLS checks EKU on the leaf alone (`mbedtls_ssl_check_cert_usage`, `ssl_tls.c:8694-8705`). ktls's verify
+  - Mbed TLS checks EKU on the leaf alone (`mbedtls_ssl_check_cert_usage`, `ssl_tls.c:8816-8827`). ktls's verify
     callback adds no check.
   - Go, rustls-webpki, GnuTLS and pyca refuse all five.
   - OpenSSL refuses them in a handshake, where it sets the SSL-server purpose, and its purpose check covers each CA.
@@ -227,7 +227,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 #### S-11 · Low · B · One certificate Mbed TLS cannot parse fails the whole Certificate message
 
 - **Evidence:** `rfc5280::unknown-critical-extension-unrelated-intermediate` is refused. The handshake parses every
-  certificate the server sends (`ssl_tls13_generic.c:541-570`), and one that fails to parse ends the handshake, though
+  certificate the server sends (`ssl_tls13_generic.c:542-571`), and one that fails to parse ends the handshake, though
   the path does not need it.
   - Every other harness accepts it.
   - It is also how T3 refuses the six path-building testcases.
@@ -239,9 +239,9 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 - **Evidence:** `tools/fuzz.sh`, 2026-10-26. `fuzz_client` (a TLS 1.2 client verifying a server's Certificate) and
   `fuzz_server` (a server verifying a client's) each stopped within seconds on UBSan's `nonnull-attribute` check.
-  - The report is at `x509_crt.c:343`, in `x509_name_cmp`, called from `x509_crt_check_ee_locally_trusted`
-    (`x509_crt.c:2426`) on a certificate whose issuer and subject are empty names.
-  - An empty name's head holds a NULL pointer of length 0, and `x509_string_cmp` (`x509_crt.c:311`) does the same next.
+  - The report is at `x509_crt.c:348`, in `x509_name_cmp`, called from `x509_crt_check_ee_locally_trusted`
+    (`x509_crt.c:2438`) on a certificate whose issuer and subject are empty names.
+  - An empty name's head holds a NULL pointer of length 0, and `x509_string_cmp` (`x509_crt.c:313`) does the same next.
 - **What it means:** a peer reaches it with any certificate, before a signature is checked. A zero-length `memcmp`
   reads nothing, so no build misbehaves today.
   - It is still undefined behaviour before C2y.
@@ -261,7 +261,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - With an unknown bit as well, `mbedtls_x509_crt_verify_info` overflows the buffer, `n` becomes 0, and the text is
     empty.
   - Flags of `0xFFFFFFFF`, which Mbed TLS reports for a fatal verify error such as a chain too deep
-    (`x509_crt.c:3110-3117`), give only the no-CRL line, which is wrong for them.
+    (`x509_crt.c:3221-3228`), give only the no-CRL line, which is wrong for them.
   - The joined text can reach 1,200 bytes, and `TlsStream.explain` keeps at most 1,024 (`src/stream.kama:383-384`).
 - **Reach:** none through `TlsStream` today:
   - it asks for the text only on `CERT_VERIFY_FAILED` with flags set;

@@ -87,19 +87,21 @@ Revocation is CRLs. Each is revisited when Mbed TLS gains it.
 - A peer's TLS 1.3 KeyUpdate ends the connection.
 - Name constraints in a CA certificate are not enforced.
 - A host name falls back to the certificate's CN when it has no SAN.
+- A host name with an underscore never matches a certificate's SANs, even one that lists it. 0.1.9 matched them, and
+  0.2.0 will again.
 
 The [ROADMAP](https://github.com/cosmic-canopy/kama-tls/blob/main/docs/ROADMAP.md) has the details and the plan.
 
 ## What is vendored, and why
 
-Mbed TLS 4.1.1 (LTS until March 2029), with its bundled TF-PSA-Crypto, is compiled from source through
+Mbed TLS 4.1.2 (LTS until March 2029), with its bundled TF-PSA-Crypto, is compiled from source through
 `csources`: 110 C files, about 5 seconds for a cold debug + release build on an M-series Mac, and cached
 after that. Nothing is linked from the system. So a consumer needs nothing installed, a shipped binary
 contains one known TLS stack rather than whichever one a machine has, and every kama target builds it the
 same way.
 
 `tools/vendor-mbedtls.sh` pins the release tarball by SHA256 and copies its library sources byte-for-byte.
-It leaves out the three optional drivers this configuration does not use. It regenerates the source list
+It leaves out the optional drivers this configuration does not use. It regenerates the source list
 in `kama.json`, and `third_party/mbedtls/VENDORED` records exactly what was kept. The configuration is
 upstream's default plus a short, commented list of deltas in `csrc/ktls_*_user_config.h`. Upgrading means
 running the script with a new version and reading the diff.
