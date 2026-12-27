@@ -408,10 +408,12 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
     flags set (`ssl_tls.c:8940-8979`).
   - `TlsStream.explain` read the flags only for `MBEDTLS_ERR_X509_CERT_VERIFY_FAILED`.
 - **Reach:** diagnosis only. The certificate is refused either way.
-- **Fix:** `explain` reads the flags for both codes. A certificate that does not decode has the same code and no flags, and
-  stays a `Handshake` error.
+- **Fix:** `explain` reads the flags for both codes, once Mbed TLS has verified a certificate. The same code is also the
+  answer to a TLS 1.2 certificate whose length is 65,536 or more (`ssl_tls.c:6987`), which is refused before anything is
+  verified. The flags are then all ones, "not available", and it stays a `Handshake` error. The first version of this fix
+  reported those as flags; a review of the branch found it.
 - **Regression test:** `reasons_test`: a client certificate with the wrong keyUsage, one with the wrong
-  extendedKeyUsage, and a P-256 certificate under TLS 1.2 with X25519 alone.
+  extendedKeyUsage, a P-256 certificate under TLS 1.2 with X25519 alone, and a hand-made TLS 1.2 flight with that length.
 - **State:** fixed in 0.2.0.
 
 ### Upstream issues to assess

@@ -120,9 +120,10 @@ type resource TlsConfig implements Sendable {
     // A server: needs an identity (`identityFiles` / `identityPem`) before it can accept, and asks for no
     // client certificate until `verify(mode: Verify::Chain)`. It may hold several identities, one per call: each
     // handshake serves the ones whose certificate names the host the client asked for by SNI, by the rule a client
-    // checks a name by (`Verify`), an exact name before a "*." wildcard. With no SNI, or a name no identity's certificate carries, it serves the first identity loaded. When
-    // several identities name the host equally well (an RSA and an ECDSA certificate for it), the handshake picks
-    // among them by the signature algorithms the client accepts.
+    // checks a name by (`Verify`), an exact name before a "*." wildcard. With no SNI, or a name no identity's
+    // certificate carries, it serves the first identity loaded. When several identities name the host equally well (an
+    // RSA and an ECDSA certificate for it), the handshake picks among them by the signature algorithms the client
+    // accepts.
     public unsafe ctor Result<TlsConfig, TlsError> server() { return TlsConfig.make(server: 1); }
 
     unsafe ctor Result<TlsConfig, TlsError> make(int32 server) {

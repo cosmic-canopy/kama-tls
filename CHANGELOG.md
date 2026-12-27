@@ -16,10 +16,11 @@ working and what to do about it.
   finite-field Diffie-Hellman up to 8192 bits, and a TLS 1.3 server took them (`docs/SECURITY_AUDIT.md` S-17). Every
   earlier version is affected. **If you cannot upgrade yet, allow a server TLS 1.2 only**, with
   `versions(min:, max:)`.
-
 - **A CA restricted to another use could issue for a server** (S-7, High). A CA certificate whose extendedKeyUsage allows
   only mail, for example, could sign a certificate that `Verify::Full` accepted. Now every CA in a chain must allow the
   use: serverAuth for a server's certificate, clientAuth for a client's. A CA with no extendedKeyUsage is not restricted.
+  - **What stops working:** a chain with such a CA. That includes a peer that sends two certificates for one CA, the first
+    of them for another use, because only the first is tried (S-10). Send the one for TLS alone, or first.
 - **A CA limited to some names could issue for any name** (T3, High), when its nameConstraints were not marked critical. ktls
   cannot enforce them yet, so it refuses every chain that has any, `TlsError::Certificate` with
   `BADCERT_NAME_CONSTRAINTS`. Constraints marked critical were refused already.

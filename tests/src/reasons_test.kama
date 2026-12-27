@@ -9,7 +9,8 @@ import { std::collections::DynamicArray, std::collections::ConstView, std::fs::r
          tls::BADCRL_BAD_KEY, tls::BADCERT_MISSING, tls::BADCERT_SKIP_VERIFY, tls::BADCERT_OTHER, tls::BADCERT_NS_CERT_TYPE,
          tls::BADCERT_BAD_PK, tls::BADCRL_BAD_PK, tls::Revocation,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
-         tls_tests::drive, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf };
+         tls_tests::drive, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf,
+         tls_tests::PipeEnd, tls_tests::pipePair, tls::TlsStream, tls::Progress };
 export { reasonsTests };
 
 extern "ktls.h";
@@ -163,10 +164,56 @@ fn int32 parseTests() {
     return f;
 }
 
+fn void zeros(ref DynamicArray<uint8> b, isize count) {
+    isize i = 0;
+    while (i < count) { b.add(item: 0ui8); i = i + 1; }
+}
+
+// A TLS 1.2 server's Certificate message whose first certificate claims 65,536 bytes or more. Mbed TLS refuses the
+// length before it verifies anything, with the code a certificate refused for its usage has, so there are no flags to
+// report: Mbed TLS then answers all ones, "not available". The flight is made here, since no TLS library sends one.
+fn int32 unverifiedTests() {
+    DynamicArray<uint8> flight = DynamicArray.empty();
+    // A handshake record of 42 bytes: a ServerHello of 38, for TLS 1.2, with no session id, ECDHE-RSA-AES128-GCM-SHA256.
+    flight.add(item: 22ui8); flight.add(item: 3ui8); flight.add(item: 3ui8);
+    zeros(b: ref flight, count: 1); flight.add(item: 42ui8);
+    flight.add(item: 2ui8); zeros(b: ref flight, count: 2); flight.add(item: 38ui8);
+    flight.add(item: 3ui8); flight.add(item: 3ui8);
+    isize i = 0;
+    while (i < 32) { flight.add(item: 0x5Aui8); i = i + 1; }
+    zeros(b: ref flight, count: 1); flight.add(item: 0xC0ui8); flight.add(item: 0x2Fui8); zeros(b: ref flight, count: 1);
+    // A record of 10: a Certificate of 6, whose list of 3 bytes is one length, 0x010000.
+    flight.add(item: 22ui8); flight.add(item: 3ui8); flight.add(item: 3ui8); zeros(b: ref flight, count: 1); flight.add(item: 10ui8);
+    flight.add(item: 11ui8); zeros(b: ref flight, count: 2); flight.add(item: 6ui8);
+    zeros(b: ref flight, count: 2); flight.add(item: 3ui8);
+    flight.add(item: 1ui8); zeros(b: ref flight, count: 2);
+
+    DynamicArray<PipeEnd> ends = pipePair();
+    Optional<PipeEnd> sb = ends.pop();
+    Optional<PipeEnd> ca = ends.pop();
+    PipeEnd server = match (give sb) { case Some(value: x): give x; case None: fail::<PipeEnd>(msg: "pipe"); };
+    PipeEnd end = match (give ca) { case Some(value: x): give x; case None: fail::<PipeEnd>(msg: "pipe"); };
+    Result<TlsConfig, TlsError> cm = clientConfig(mode: Verify::Full, caName: "ca.crt");
+    TlsConfig config = match (give cm) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "client config: ".concat(other: e.message())); };
+    Result<TlsStream<PipeEnd>, TlsError> made = TlsStream::<PipeEnd>.client(inner: give end, config: config, serverName: "localhost");
+    TlsStream<PipeEnd> client = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsStream<PipeEnd>>(msg: "client: ".concat(other: e.message())); };
+    Result<Progress, TlsError> hello = client.handshake();
+    bool waits = match (give hello) { case Ok(value: x): x == Progress::WantRead; case Err(error: e): false; };
+    Result<isize, IoError> sent = server.write(bytes: flight.view());
+    Result<Progress, TlsError> r = client.handshake();
+    string why = match (r) { case Ok(value: x): "it went on"; case Err(error: e): e.message(); };
+    bool right = match (r) {
+        case Ok(value: x): false;
+        case Err(error: e): match (e) { case Handshake(code: c, detail: d): c == -31232; case _: false; };
+    };
+    return check(ok: waits && right, what: "reasons: a certificate never verified has no flags (".concat(other: why).concat(other: ")"));
+}
+
 unsafe fn int32 reasonsTests() {
     int32 f = 0;
     f = f + flagTests();
     f = f + textTests();
     f = f + parseTests();
+    f = f + unverifiedTests();
     return f;
 }

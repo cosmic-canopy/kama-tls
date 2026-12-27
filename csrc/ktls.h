@@ -63,7 +63,8 @@ int32_t ktls_win_root_kept(const void *cert, void *disallowed);
    which must pair with that certificate (KTLS_ERR_KEY_MISMATCH). A client holds one identity. A server may hold
    several, each loaded the same way: a handshake serves the identities whose certificate names (subjectAltName
    dNSNames, and see ktls_config_cn_fallback) cover the SNI name best, exact before "*." wildcard, and the first
-   identity when the client sent no SNI or a name none covers. A chain waiting for its key blocks another identity (KTLS_ERR_INPUT). */
+   identity when the client sent no SNI or a name none covers. A chain waiting for its key blocks another identity
+   (KTLS_ERR_INPUT). */
 int32_t ktls_config_certificate_chain(ktls_config *c, const uint8_t *data, size_t len);
 int32_t ktls_config_private_key(ktls_config *c, const uint8_t *data, size_t len, const uint8_t *password, size_t password_len);
 /* Both steps at once: from files, or from bytes. `password` may be NULL / empty. */
