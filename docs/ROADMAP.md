@@ -5,11 +5,13 @@
    - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1359 and 0.9.1354);
    - `sanitize.sh thread` on macOS, and `address` on both;
    - x509-limbo on both, and the fuzz smoke run on Linux.
-   - Windows and Linux x86-64 run only in CI, so check that CI is green on the commit that is published.
+   - **First, read CI's result on `a57297d`**, pushed 2026-12-27. x509-limbo and Linux x86-64 had passed, and Windows and
+     macOS had not finished. Windows runs nowhere else for this version. A red job comes before publishing and before
+     0.2.0. Push nothing to `main` until that run ends, because a new push cancels it.
    - Publishing is a separate step, on the maintainer's word. Once it is out, date the CHANGELOG's `[Unreleased]` heading
      and update the versions named here.
-   - `.github/workflows/mbedtls-watch.yml` now watches for the next Mbed TLS release. When a run of it fails, vendor that
-     release before anything else here.
+   - `.github/workflows/mbedtls-watch.yml` now watches for the next Mbed TLS release, daily at 06:23 UTC. It has not run on
+     GitHub yet, so check that its first run passed. When a run of it fails, vendor that release before anything else here.
 2. **0.2.0**, each part with its tests first, in this order. The findings are in TRIAGE §3 and SECURITY_AUDIT.md.
    1. **T1 with T14**, in `ktls_config_new`: the suite list in the CPU's order, `mbedtls_ssl_conf_groups` and
       `mbedtls_ssl_conf_sig_algs`, and the client's order on a server. The narrowing setters go through
