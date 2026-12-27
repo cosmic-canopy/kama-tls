@@ -1,0 +1,28 @@
+# Whether the vendored Mbed TLS is still its branch's newest release (tools/vendor-mbedtls.sh --check).
+#
+# A failed run is the notice: GitHub mails it to whoever last changed the schedule below. It is a workflow of its own, so
+# a new upstream release never turns a push or a pull request red. What to do then: read the release's advisories, and
+# vendor it.
+#
+# GitHub turns off a public repository's scheduled workflows after 60 days without activity in it. The Actions page turns
+# this one on again.
+
+name: mbedtls-watch
+
+on:
+  schedule:
+    - cron: "23 6 * * *"   # daily, off the hour, when GitHub's queue is longest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  newest:
+    name: the vendored Mbed TLS is the newest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Compare with upstream's tags
+        run: tools/vendor-mbedtls.sh --check

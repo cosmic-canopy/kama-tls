@@ -31,6 +31,8 @@ maintainer's word.
     drivers (everest, p256-m, and pqcp in a release that has it) are left out.
   - The script fails on a license other than `Apache-2.0 OR GPL-2.0-or-later`, and on two include-path
     directories sharing a header name.
+  - `tools/vendor-mbedtls.sh --check` fails when its branch has a newer release. `.github/workflows/mbedtls-watch.yml`
+    runs it daily, and a failed run there is the only notice of one.
 - **The configuration is upstream's default plus this package's deltas.** `cflags` set
   `MBEDTLS_USER_CONFIG_FILE` / `TF_PSA_CRYPTO_USER_CONFIG_FILE` to `csrc/ktls_mbedtls_user_config.h` and
   `csrc/ktls_crypto_user_config.h`. That works because kama 0.9.473 passes each flag as one argument. Each

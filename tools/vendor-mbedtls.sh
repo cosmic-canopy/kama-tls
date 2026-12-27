@@ -36,11 +36,39 @@
 #
 # The `csources` and `cincludes` arrays in kama.json are GENERATED here. Everything else in the manifest is
 # hand-written and left alone. Needs python3 for that JSON edit.
+#
+#   vendor-mbedtls.sh            vendor VERSION
+#   vendor-mbedtls.sh --check    change nothing, and fail when VERSION is not its branch's newest release.
+#                                .github/workflows/mbedtls-watch.yml runs it daily. It fails too when it cannot tell:
+#                                the tags cannot be listed, or VERSION is not among them.
 set -eu
 
 VERSION=4.1.2
 SHA256=392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126
 URL="https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${VERSION}/mbedtls-${VERSION}.tar.bz2"
+
+case "${1:-}" in
+    "") ;;
+    --check)
+        branch=${VERSION%.*}
+        # Assigned on its own, so that `set -e` stops at a listing that fails.
+        tags=$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags https://github.com/Mbed-TLS/mbedtls "refs/tags/mbedtls-$branch.*")
+        # Release tags only: no `^{}` (the commit an annotated tag names), and no suffix such as -rc1.
+        patches=$(printf '%s\n' "$tags" | sed -n "s|^.*refs/tags/mbedtls-$branch\.\([0-9][0-9]*\)\$|\1|p" | sort -n)
+        if ! printf '%s\n' "$patches" | grep -qx "${VERSION##*.}"; then
+            echo "vendor-mbedtls: upstream lists no tag mbedtls-$VERSION, so this check cannot tell what is newest" >&2
+            exit 1
+        fi
+        newest="$branch.$(printf '%s\n' "$patches" | tail -1)"
+        if [ "$newest" != "$VERSION" ]; then
+            echo "vendor-mbedtls: Mbed TLS $newest is out, and this package vendors $VERSION" >&2
+            echo "  https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-$newest" >&2
+            exit 1
+        fi
+        echo "vendor-mbedtls: Mbed TLS $VERSION is the newest $branch release"
+        exit 0 ;;
+    *) echo "usage: vendor-mbedtls.sh [--check]" >&2; exit 2 ;;
+esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 DEST="$ROOT/third_party/mbedtls"
