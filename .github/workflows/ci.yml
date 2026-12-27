@@ -6,7 +6,8 @@
 # has, macOS has through Homebrew rather than as /usr/bin/openssl, and Windows has in Git Bash.
 #
 # The limbo job runs x509-limbo against the package's certificate verification (tools/limbo.sh) and fails when an
-# answer drifts from tools/limbo/expected.txt. It needs clang and python3, not kama. Its action is pinned by commit.
+# answer drifts from tools/limbo/expected.txt. Before it, the job runs the unit tests of the package's own C
+# (tools/unit.sh). Both need clang and python3, not kama. Its action is pinned by commit.
 
 name: ci
 
@@ -90,6 +91,9 @@ jobs:
         run: |
           clang --version | head -1
           python3 --version
+
+      - name: The C unit tests
+        run: tools/unit.sh
 
       - name: x509-limbo
         run: tools/limbo.sh

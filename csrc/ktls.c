@@ -1016,6 +1016,11 @@ typedef struct {
     size_t cap;
 } ktls_buffer;
 
+/* What a buffer starts at: one whole record, with its header, tag and padding. src/stream.kama reads the transport in
+   pieces of the same size (CHUNK), so neither a record nor such a piece makes a buffer grow. */
+#define KTLS_CHUNK 17408
+_Static_assert(KTLS_CHUNK >= MBEDTLS_SSL_IN_BUFFER_LEN && KTLS_CHUNK >= MBEDTLS_SSL_OUT_BUFFER_LEN, "KTLS_CHUNK holds a whole record");
+
 struct ktls_session {
     mbedtls_ssl_context ssl;
     ktls_config *config;
@@ -1201,34 +1206,43 @@ static int ktls_accept_ticket(void *p, mbedtls_ssl_session *session, unsigned ch
     return rc;
 }
 
-static int ktls_buffer_append(ktls_buffer *b, const uint8_t *src, size_t len)
-{
-    if (len == 0) return 0;
-    if (b->end + len > b->cap) {
-        if (b->start > 0) {   /* reclaim what has been read before growing */
-            memmove(b->data, b->data + b->start, b->end - b->start);
-            b->end -= b->start;
-            b->start = 0;
-        }
-        if (b->end + len > b->cap) {
-            size_t cap = b->cap ? b->cap : 16384;
-            while (cap < b->end + len) cap *= 2;
-            uint8_t *grown = realloc(b->data, cap);
-            if (grown == NULL) return -1;
-            b->data = grown;
-            b->cap = cap;
-        }
-    }
-    memcpy(b->data + b->end, src, len);
-    b->end += len;
-    return 0;
-}
-
+/* Every block a buffer gives back is wiped first. The key-log buffer holds secrets (SECURITY_AUDIT.md S-1). */
 static void ktls_buffer_free(ktls_buffer *b)
 {
     if (b->data != NULL) { mbedtls_platform_zeroize(b->data, b->cap); free(b->data); }
     b->data = NULL;
     b->start = b->end = b->cap = 0;
+}
+
+/* Add len bytes, or answer -1 with the buffer as it was: no memory, or a size that does not fit (S-2). It grows into a new
+   block rather than by realloc, which would free the old one with its bytes still in it. */
+static int ktls_buffer_append(ktls_buffer *b, const uint8_t *src, size_t len)
+{
+    if (len == 0) return 0;
+    if (len > b->cap - b->end) {
+        size_t held = b->end - b->start;
+        if (len > SIZE_MAX - held) return -1;
+        if (held + len <= b->cap) {   /* what has been read makes the room */
+            memmove(b->data, b->data + b->start, held);
+        } else {
+            size_t cap = b->cap != 0 ? b->cap : KTLS_CHUNK;
+            while (cap < held + len) {
+                if (cap > SIZE_MAX / 2) return -1;
+                cap *= 2;
+            }
+            uint8_t *grown = malloc(cap);
+            if (grown == NULL) return -1;
+            if (held > 0) memcpy(grown, b->data + b->start, held);
+            ktls_buffer_free(b);
+            b->data = grown;
+            b->cap = cap;
+        }
+        b->start = 0;
+        b->end = held;
+    }
+    memcpy(b->data + b->end, src, len);
+    b->end += len;
+    return 0;
 }
 
 static int ktls_bio_send(void *ctx, const unsigned char *buf, size_t len)
@@ -1362,11 +1376,6 @@ static int32_t ktls_resuming(ktls_session *s)
     return s->ssl.handshake->resume != 0;
 }
 
-/* mbedtls_ssl_handshake is a loop over mbedtls_ssl_handshake_step; it is run here a step at a time, so that
-   between steps a client can note a CertificateRequest, and either side whether the handshake resumed, both of which
-   Mbed TLS keeps only in its handshake state and may free when the handshake ends. A TLS 1.3 server's
-   NewSessionTicket comes after the step Mbed TLS counts as the end, so a server finishes with mbedtls_ssl_handshake,
-   which sends it and answers at once when there is nothing left to do. */
 /* Before a TLS 1.2 client signs its CertificateVerify: 0 when its configuration allows the algorithm. Mbed TLS takes the
    suite's hash and the key's kind without asking (SECURITY_AUDIT.md S-20), so this works out the same two. */
 static int ktls_may_sign(ktls_session *s)
@@ -1381,6 +1390,11 @@ static int ktls_may_sign(ktls_session *s)
     return rc != 0 ? rc : KTLS_ERR_SIG_ALG;
 }
 
+/* mbedtls_ssl_handshake is a loop over mbedtls_ssl_handshake_step; it is run here a step at a time, so that
+   between steps a client can note a CertificateRequest, and either side whether the handshake resumed, both of which
+   Mbed TLS keeps only in its handshake state and may free when the handshake ends. A TLS 1.3 server's
+   NewSessionTicket comes after the step Mbed TLS counts as the end, so a server finishes with mbedtls_ssl_handshake,
+   which sends it and answers at once when there is nothing left to do. */
 int32_t ktls_handshake(ktls_session *s)
 {
     int rc = 0;
@@ -1464,7 +1478,8 @@ int32_t ktls_session_keylog(ktls_session *s)
 
 size_t ktls_keylog_pending(const ktls_session *s) { return s->keylog.end - s->keylog.start; }
 
-/* Up to cap bytes of key-log text, taken: what is copied out is wiped from the session. */
+/* Up to cap bytes of key-log text, taken: what is copied out is wiped from the session, and once all of it is, so is the
+   block that held it. */
 size_t ktls_keylog_take(ktls_session *s, uint8_t *buf, size_t cap)
 {
     size_t n = s->keylog.end - s->keylog.start;
@@ -1473,7 +1488,7 @@ size_t ktls_keylog_take(ktls_session *s, uint8_t *buf, size_t cap)
         memcpy(buf, s->keylog.data + s->keylog.start, n);
         mbedtls_platform_zeroize(s->keylog.data + s->keylog.start, n);
         s->keylog.start += n;
-        if (s->keylog.start == s->keylog.end) s->keylog.start = s->keylog.end = 0;
+        if (s->keylog.start == s->keylog.end) ktls_buffer_free(&s->keylog);
     }
     return n;
 }
