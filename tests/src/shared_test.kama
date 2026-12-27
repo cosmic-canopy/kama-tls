@@ -23,6 +23,9 @@ comptime int64 HEAD_START_MS = 50i64;
 // A configuration still unfrozen after this long fails the test rather than hanging it.
 comptime int64 GIVE_UP_SECS = 30i64;
 comptime int32 SESSIONS = 8;
+// The setter isolate's pause after each round. A mutex promises no turn to a waiting thread, so without the pause this
+// loop can take the configuration's lock back every time and keep the other isolate from its first session.
+comptime int64 PAUSE_MS = 1i64;
 
 // 0 for Ok before the freeze or -4 (which marks it), `step` for any other answer, 10 + `step` for Ok after a -4.
 fn int32 judge(Result<Unit, TlsError> r, int32 step, ref bool frozen) {
@@ -75,6 +78,7 @@ type resource SetterJob implements Sendable {
             if (bad != 0) { return bad; }
             if (frozen) { after = after + 1; }
             n = n + 1;
+            sleep(d: Duration.fromMillis(ms: PAUSE_MS));
         }
         return 0;
     }
