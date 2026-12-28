@@ -4,7 +4,7 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [SemVer](https://semver.org/). In 0.x, a minor bump may break.
 
-## [0.2.1]
+## [0.2.1] — 2026-12-27
 
 Needs **kama ≥ 0.9.1073**, as 0.2.0 does. The API is the same, and so is what is negotiated and what verifies.
 

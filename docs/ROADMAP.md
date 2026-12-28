@@ -1,10 +1,9 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.2.1 is on `main` at `a0158d6`, and ready to publish. 0.2.0 is the newest published version. The
-order of what comes next:
+**Start here (2026-12-27).** 0.2.1 is the published version (2026-12-27, tag `v0.2.1`). The order of what comes next:
 
-1. **0.2.1's publication.** Check the registry. Once 0.2.1 is there, the CHANGELOG's heading gets its date, this section says so,
-   and the published commit gets the tag `v0.2.1`, unless the publishing session has done it.
+1. **0.2.1 is published**, on kama 0.9.1331's release after its gate passed there and on 0.9.1073. Its CHANGELOG heading is
+   dated, and the tag is on the published commit.
 2. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
    run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
    the newest (`tools/vendor-mbedtls.sh --check`).
