@@ -226,8 +226,11 @@ maintainer's word.
   - A failure to read them is an error, never a fallback. What they would have turned off cannot be known.
   - `macos_test` decides the rules on settings made in memory, and `tools/unit/macos_roots_test.c` the walk through the domains.
     Neither depends on the machine's own settings.
-  - `tools/keychain.sh --change-trust` puts the test CA in the real Keychain. It changes the machine's trusted roots, so only
-    CI's macOS job runs it. Without the flag it changes nothing.
+  - `tools/keychain.sh --change-trust` has macOS itself write the settings, in the real Keychain. It changes the machine's
+    trusted roots and leaves them so, so only CI's macOS job runs it. Without the flag it changes nothing.
+    - Changing or removing a certificate's settings waits on a password dialog, even for root, and macOS refuses to open that
+      right (`security authorizationdb write`, -60005). A certificate without settings gets its first ones without a dialog. So
+      each case has a certificate of its own.
   - The frameworks it needs are in `kama.json`'s `ldflags`, gated on `OS_MACOS`. `tools/build-c.sh` reads them from there.
 - **`trustSystem()` on Windows imports the certificate store; it never probes a bundle path.** There
   `/etc/ssl/cert.pem` is `C:\etc\ssl\cert.pem`, under a drive root where any user may make a directory, so probing

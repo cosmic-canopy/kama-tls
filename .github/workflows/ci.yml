@@ -87,8 +87,12 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 5
         run: |
-          tools/keychain.sh --change-trust 2>&1 | tee keychain.log ||
-            { echo "::error title=keychain.sh::$(tail -8 keychain.log | tr '\n' '|')"; exit 1; }
+          result=notice
+          tools/keychain.sh --change-trust > keychain.log 2>&1 || result=error
+          cat keychain.log
+          # An annotation can be read without signing in to GitHub, and the log cannot.
+          echo "::$result title=keychain.sh::$(grep '^keychain.sh: ' keychain.log | sed 's/^keychain.sh: //' | tr '\n' '|')"
+          [ "$result" = notice ]
 
   limbo:
     name: limbo (linux-x64)
