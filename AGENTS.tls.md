@@ -200,6 +200,8 @@ maintainer's word.
   - In `expected.txt` a line whose outcome is `sends:` or `waits` means that ktls went on where the script wants a refusal. Its
     reason starts with a finding, or with the RFC's section that allows it. `sometimes` is for a result that depends on timing.
   - A change that moves an answer moves a line, in the same commit. A new difference is first read in the source, against the RFC.
+  - A script that gets an answer it did not want hangs up. Whether the server then sees a reset or an end is timing alone, so
+    `compare.py` calls both `hung up`. In CI it prints the differences as an annotation, which shows without the job's log.
   - The default is a seeded sample of 40 cases per script, in about a minute. `--all` is every case, about 56,000, in about 12 minutes.
   - In `kama-dev` it needs no network after `--fetch`. The container needs a Linux kama of its own, as for the gate.
 - **`tools/fuzz.sh` runs libFuzzer on the buffer API**, with ASan, UBSan and LSan. It is Linux only, so on the Mac it

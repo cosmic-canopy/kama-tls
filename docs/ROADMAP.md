@@ -2,7 +2,8 @@
 
 **Start here (2026-12-28).** 0.2.2 is the published version (2026-12-28, tag `v0.2.2`). The order of what comes next:
 
-1. **0.2.3's publication.** It is S-27, below.
+1. **0.2.3's publication.** It is S-27, below. CI has to pass first, and its first run on `d3e693d` did not: the macOS job never got a
+   machine, and the new `tlsfuzzer` job failed, most likely on timing (SECURITY_AUDIT.md, the tool's row). The other three passed.
 2. **What `tools/tlsfuzzer.sh` found besides**, to be decided one by one. S-29 (Medium: a handshake message over about 16 KB) needs
    a patch to Mbed TLS, like T2 and S-24. S-31, S-32 and S-23 could be fixed in ktls. Upstream knows S-24, S-29 and S-30, and has
    a pull request for S-24 alone. S-28, S-33, S-34 and S-16 are still to be reported there.

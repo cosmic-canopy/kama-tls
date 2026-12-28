@@ -63,11 +63,15 @@ fn string talk(ref TlsStream<TcpStream> t, bool echo) {
         if (n == 0) { _ = t.close(); return "closed"; }
         if (echo) {
             Result<Unit, IoError> w = writeAll(w: t, bytes: buf.view().slice(from: 0, count: n));
-            if (w.isErr() || t.flush().isErr()) { return "a write failed"; }
+            match (w) { case Ok(value: u): {} case Err(error: e): { return why(t: ref t, e: e); } };
+            Result<Unit, IoError> f = t.flush();
+            match (f) { case Ok(value: u): {} case Err(error: e): { return why(t: ref t, e: e); } };
         } else if (buf[n - 1] == 10ui8) {
             // Any read that ends a line gets the answer: a script may send a bare line where another sends a whole GET.
             Result<Unit, IoError> w = writeAll(w: t, bytes: reply.bytes());
-            if (w.isErr() || t.flush().isErr()) { return "a write failed"; }
+            match (w) { case Ok(value: u): {} case Err(error: e): { return why(t: ref t, e: e); } };
+            Result<Unit, IoError> f = t.flush();
+            match (f) { case Ok(value: u): {} case Err(error: e): { return why(t: ref t, e: e); } };
         }
     }
 }

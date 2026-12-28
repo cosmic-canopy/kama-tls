@@ -12,8 +12,9 @@ Each case that did not end as its script wants has an outcome, read from the scr
 - other:MESSAGE   anything else, in the script's words.
 
 The baseline has a line for every one of them, `OUTCOME | SCRIPTS | CASES | SERVER | REASON`. SCRIPTS are labels of runs.txt,
-apart by spaces. CASES is the case's name, and SERVER how the server says the connection ended (nothing for a script that makes
-several connections in a case). `*` stands for any text in each of the first four, and no other character is special.
+apart by spaces. CASES is the case's name, and SERVER how the server says the connection ended: `hung up` when the script did, or `-` for
+a script that makes several connections in a case. `*` stands for any text in each of the first four, and no other character is
+special.
 - `sends:` and `waits` are the dangerous direction: ktls went on where a script wants a refusal. So their reason must start
   with a finding (S-7, T3) in docs/SECURITY_AUDIT.md, or with the text that allows it (RFC 8446 5.1).
 - `sometimes ` before the outcome is for a result that depends on timing. It must name a finding, and need not match.
@@ -28,11 +29,15 @@ with the reason TODO, which the check refuses.
 import argparse
 import collections
 import json
+import os
 import re
 import sys
 
 FINDING = re.compile(r"(T\d+|S-\d+)\b")
 ALLOWED = re.compile(r"(T\d+|S-\d+|RFC \d+ [\d.A-Z]+)\b")
+# How a server sees a script that hangs up, with an answer it did not want. Which one depends on whether all of ktls's bytes had been
+# read by then, and so on timing alone. The words of one that ends the stream in order are "closed".
+HUNG_UP = re.compile(r"unexpected end of file|(connection reset|connection aborted|broken pipe)\b.*", re.S)
 CLOSED = ("Unexpected closure from peer", "ConnectionResetError", "BrokenPipeError", "ConnectionAbortedError")
 
 
@@ -51,6 +56,10 @@ def outcome(message):
     if "TLSBadRecordMAC" in message:
         return "garbled"
     return "other:" + (re.sub(r"^AssertionError:? ", "", message) or "?")
+
+
+def ending(server):
+    return "hung up" if HUNG_UP.fullmatch(server) else server or "-"
 
 
 def matches(pattern, text):
@@ -135,13 +144,13 @@ def main():
             hit = False
             for e in entries:
                 if e["label"] == r["label"] and matches(e["what"], what) and matches(e["case"], c["name"]) \
-                        and matches(e["server"], c["server"] or "-"):
+                        and matches(e["server"], ending(c["server"])):
                     e["hits"] += 1
                     hit = True
             if not hit:
                 totals["listed"] -= 1
                 totals["new"] += 1
-                new.setdefault((what, r["label"], c["server"] or "-"), []).append(c)
+                new.setdefault((what, r["label"], ending(c["server"])), []).append(c)
 
     for (what, label, server), cases in new.items():
         drift.append("%s | %s | %s | %s: %d case(s) not in the baseline, wanting %s" % (
@@ -169,6 +178,9 @@ def main():
         print("\ncompare: %d differences from %s:" % (len(drift), args.baseline))
         for d in drift:
             print("  " + d)
+        if os.environ.get("GITHUB_ACTIONS") == "true":     # an annotation, which shows without the job's log
+            shown = "\n".join(d[:300] for d in drift[:40])
+            print("::error title=tlsfuzzer::" + shown.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
         return 1
     print("\ncompare: the results match %s" % args.baseline)
     return 0
