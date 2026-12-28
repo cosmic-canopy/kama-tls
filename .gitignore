@@ -5,5 +5,8 @@ out/
 # Resolved dependencies. Reproducible from kama.json + kama.lock, so they are not committed.
 .kama/
 
+# Python writes this beside tools/tlsfuzzer/sitecustomize.py, which each script imports.
+__pycache__/
+
 # Per-machine manifest override (deep-merges over kama.json). Yours, not the project's.
 kama.local.json

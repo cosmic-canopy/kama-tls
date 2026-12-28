@@ -184,6 +184,19 @@ maintainer's word.
     A change that moves an answer moves a line, in the same commit.
   - It runs on macOS, and in `kama-dev` with `podman run --rm -v "$PWD":/w -w /w localhost/kama-dev tools/limbo.sh`.
     It needs clang, python3 and curl.
+- **`tools/tlsfuzzer.sh` runs tlsfuzzer's scripts against a server**, and checks each case against
+  `tools/tlsfuzzer/expected.txt`. CI's `tlsfuzzer` job runs it. Run it after a change to `csrc/` or to `src/stream.kama`, and with
+  `--all` after a new Mbed TLS.
+  - The server is `tools/tlsfuzzer/src/main.kama`, a `TlsStream` over a `TcpStream`, so it tests what a user runs. After a failed
+    read it drops the stream without `close()`: a close_notify after the fatal alert fails the case.
+  - tlsfuzzer is GPLv2 and tlslite-ng LGPLv2. They are fetched into `out/`, never tracked and never imported: `run.py` runs the
+    scripts as programs, and reads what they print. `sitecustomize.py` seeds Python's `random`, so a sample repeats.
+  - `runs.txt` has a line for every script of the pin: how it is run, or that ktls refuses all it offers, or why it is skipped.
+  - In `expected.txt` a line whose outcome is `sends:` or `waits` means that ktls went on where the script wants a refusal. Its
+    reason starts with a finding, or with the RFC's section that allows it. `sometimes` is for a result that depends on timing.
+  - A change that moves an answer moves a line, in the same commit. A new difference is first read in the source, against the RFC.
+  - The default is a seeded sample of 40 cases per script, in about a minute. `--all` is every case, about 56,000, in about 12 minutes.
+  - In `kama-dev` it needs no network after `--fetch`. The container needs a Linux kama of its own, as for the gate.
 - **`tools/fuzz.sh` runs libFuzzer on the buffer API**, with ASan, UBSan and LSan. It is Linux only, so on the Mac it
   runs as `podman run --rm -v "$PWD":/w -w /w localhost/kama-dev tools/fuzz.sh build|seeds|smoke|run T [s]|repro T F`.
   Run `smoke` after a change to `csrc/`, and a long `run` after a change to what a peer's bytes reach.

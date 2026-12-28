@@ -25,6 +25,7 @@
 #   future.crt / .key            RSA, localhost, valid from 2090: must fail as not yet valid
 #   client-usage.crt / .key      RSA, CN=tls-client, whose keyUsage is keyAgreement alone: it may not sign a handshake
 #   client.crt / client.key      RSA, CN=tls-client, clientAuth: for servers that require a client cert
+#   client-ec256 / -ec384 / -ec521 .crt/.key   ECDSA client certificates like client.crt, for tools/tlsfuzzer.sh
 #   client-pkcs8.key             client.key encrypted as PKCS#8 (PBES2, AES-256-CBC, HMAC-SHA256)
 #   client-trad.key              client.key encrypted as a traditional PEM (AES-256-CBC); both use KEY_PASSWORD
 #   mismatch.key                 an RSA key that is NOT client.crt's: an identity check must fail
@@ -63,7 +64,7 @@ DIR="$ROOT/out/test-certs"
 OPENSSL=${OPENSSL:-openssl}
 
 # Bump GENERATION when the set of files changes, so an older out/test-certs is regenerated rather than used.
-GENERATION=12
+GENERATION=13
 KEY_PASSWORD='kama-tls test key pw'
 if [ "$(cat "$DIR/.generation" 2>/dev/null)" = "$GENERATION" ] && [ "${1:-}" != "--force" ]; then
     exit 0
@@ -172,10 +173,14 @@ ossl req -new -x509 -days 3650 -nodes -newkey rsa:2048 -keyout eku-ca.key -out e
 ossl x509 -in ca.crt -outform DER -out ../ca.der
 ossl x509 -in eku-ca.crt -outform DER -out ../eku-ca.der
 
-# leaf <name> <CN> <extensions section> <key: rsa|ec> [startdate enddate]
+# leaf <name> <CN> <extensions section> <key: rsa|ec|ec384|ec521> [startdate enddate]
 leaf() {
-    if [ "$4" = ec ]; then ossl ecparam -name prime256v1 -genkey -noout -out "$1.key"
-    else ossl genrsa -out "$1.key" 2048; fi
+    case "$4" in
+        ec) ossl ecparam -name prime256v1 -genkey -noout -out "$1.key" ;;
+        ec384) ossl ecparam -name secp384r1 -genkey -noout -out "$1.key" ;;
+        ec521) ossl ecparam -name secp521r1 -genkey -noout -out "$1.key" ;;
+        *) ossl genrsa -out "$1.key" 2048 ;;
+    esac
     printf '[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = %s\n' "$2" > "$1.cnf"
     ossl req -new -key "$1.key" -out "$1.csr" -config "$1.cnf"
     if [ $# -ge 6 ]; then
@@ -203,6 +208,9 @@ leaf expired    localhost     server    rsa 20200101000000Z 20210101000000Z
 leaf future     localhost     server    rsa 20900101000000Z 20910101000000Z
 leaf client-usage tls-client  client_usage rsa
 leaf client     tls-client    client    rsa
+leaf client-ec256 tls-client  client    ec
+leaf client-ec384 tls-client  client    ec384
+leaf client-ec521 tls-client  client    ec521
 
 # Leaves signed with other hashes, and the end-point hash RFC 5929 assigns each: SHA-1 (like MD5) becomes SHA-256,
 # every other hash is used as it is.

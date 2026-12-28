@@ -1,0 +1,133 @@
+# The cases that end otherwise than their tlsfuzzer script wants, and why. compare.py checks a run against this, and says what a
+# line is made of:
+#
+#   OUTCOME | SCRIPTS | CASES | SERVER | REASON
+#
+# S-n and T-n are findings in docs/SECURITY_AUDIT.md. A change that moves an answer moves a line here, in the same commit.
+[sample]
+
+# S-27: early data. A client that sends it loses the connection.
+sometimes closes | tls13-0rtt-garbage | * | TLS handshake failed: SSL - Verification of the message MAC failed | S-27, early data is not skipped, and S-23 loses the alert
+sometimes garbled | tls13-0rtt-garbage | * | TLS handshake failed: SSL - Verification of the message MAC failed | S-27, early data is not skipped, and S-24 is why the alert cannot be read
+alert:unexpected_message | tls13-0rtt-garbage | * | * | S-27, early data after a HelloRetryRequest is not skipped
+alert:handshake_failure | tls13-0rtt-garbage | handshake with invalid 0-RTT and unknown version (downgrade to TLS 1.2) | * | offers CBC suites alone under TLS 1.2
+
+# SSL 2.0. (S-28, a ClientHello without extensions, is in runs.txt, with the scripts that send no other.)
+closes | sslv2-connection | Connect with SSLv2 * | * | an SSLv2 ClientHello is refused as it must be (RFC 6176 3), and without an alert (S-32)
+
+# S-29: a handshake message over about 16 KB, or cut within its first four bytes.
+closes | large-hello record-layer-fragmentation tls13-large-number-of-extensions truncating-of-client-hello cve-2016-6309 | * | TLS handshake failed: invalid input data | S-29, a message over about 16 KB is refused, without an alert
+closes | large-hello record-layer-fragmentation cve-2004-0079 | * | TLS handshake failed: SSL - An invalid SSL record was received | S-29, the first record holds less than the message's header
+
+# S-30 and S-31: signatures that TLS 1.3 forbids, and ktls takes.
+waits | tls13-certificate-verify | check signature with salt length * | unexpected end of file | S-30, an RSA-PSS signature is taken with a salt of any length
+waits | tls13-ecdsa-in-certificate-verify@p256 tls13-ecdsa-in-certificate-verify@p384 tls13-ecdsa-in-certificate-verify@p521 | check ecdsa_secp*r1_sha* signature is refused | unexpected end of file | S-31, the key's curve is not held to the one that the algorithm names
+
+# S-24: the alert is under the handshake's key, so the script cannot read it. Each of these is refused.
+garbled | tls13-certificate-verify | * | TLS handshake failed: SSL - The handshake negotiation failed | S-24, a signature or algorithm that is refused
+garbled | tls13-ecdsa-in-certificate-verify@p256 tls13-ecdsa-in-certificate-verify@p384 tls13-ecdsa-in-certificate-verify@p521 | * | TLS handshake failed: SSL - The handshake negotiation failed | S-24, a signature or algorithm that is refused
+garbled | tls13-finished | * | TLS handshake failed: SSL - * | S-24, a wrong Finished
+garbled | tls13-finished-plaintext tls13-unencrypted-alert tls13-symetric-ciphers | * | TLS handshake failed: SSL - Verification of the message MAC failed | S-24, a record that does not decrypt
+garbled | tls13-zero-length-data | zero-len* app data * during handshake | TLS handshake failed: SSL - An unexpected message was received from our peer | S-24, application data before the client's Finished
+garbled | tls13-zero-length-data | zero-length app data during handshake | TLS handshake failed: SSL - An unexpected message was received from our peer | S-24, application data before the client's Finished
+garbled | tls13-record-layer-limits | max size payload (2**14) of Finished msg, * | TLS handshake failed: SSL - A message could not be parsed due to a syntactic error | S-24, a Finished of the wrong length
+
+# S-16: no group in common, and no alert.
+closes | tls13-serverhello-random tls13-dhe-shared-secret-padding | TLS 1.3 with ffdhe* | TLS handshake failed: SSL - The handshake negotiation failed | S-16, offers a finite-field group alone
+closes | tls13-obsolete-curves tls13-no-unknown-groups tls13-unrecognised-groups | * | TLS handshake failed: SSL - The handshake negotiation failed | S-16, offers no group that ktls has
+
+# S-32: refused, as the script wants, but without an alert.
+closes | tls13-crfg-curves tls13-ecdhe-curves tls13-unrecognised-groups point-extension ecdhe-rsa-key-exchange-with-bad-messages | * | TLS handshake failed: invalid input data | S-32, a key share or point that is not one
+closes | ecdhe-rsa-key-exchange-with-bad-messages | * | TLS handshake failed: SSL - The handshake negotiation failed | S-32, a ClientKeyExchange of the wrong length
+closes | tls13-empty-alert tls13-zero-content-type | * | *An invalid SSL record was received | S-32, a record with no content or no type
+closes | tls13-ccs ccs | two byte* long CCS | *An invalid SSL record was received | S-32, a ChangeCipherSpec of two bytes
+closes | tls13-multiple-ccs-messages | multiple CCS Messages in one TLS record | *An invalid SSL record was received | S-32, a ChangeCipherSpec of two bytes
+closes | tls13-zero-length-data | * interleaved in handshake | *An invalid SSL record was received | S-32, a handshake message interleaved with another type
+closes | interleaved-CKE-with-CCS | * | *An invalid SSL record was received | S-32, a handshake message interleaved with another type
+closes | tls13-keyupdate | * fragmented keyupdate msg* | *An invalid SSL record was received | S-32, a handshake message interleaved with another type
+closes | tls13-record-layer-limits | too big * | *An invalid SSL record was received | S-32, a record over the limit
+closes | certificate-verify-malformed | * | TLS handshake failed: SSL - A message could not be parsed due to a syntactic error | S-32, a CertificateVerify that does not parse
+closes | interleaved-application-data-and-fragmented-handshakes-in-renegotiation | Application data inside Client Hello | *An unexpected message was received from our peer | S-32, a handshake message interleaved with another type
+closes | tls13-keyupdate | * | TLS session failed: SSL - An unexpected message was received from our peer | T2, ktls does not take a KeyUpdate, and S-32 is why no alert says so
+closes | tls13-keyupdate | fragmented keyupdate msg | *An invalid SSL record was received | T2, ktls does not take a KeyUpdate, and S-32 is why no alert says so
+
+# S-33: only the first 19 signature algorithms count.
+alert:handshake_failure | tls13-signature-algorithms | tolerance * methods | * | S-33, the algorithm that ktls has comes after the first 19
+
+# S-34: TLS 1.3 records over the limits.
+sends:ApplicationData(len=41) | tls13-record-layer-limits | too big plaintext, size: 2**14 - 8, with an additional * bytes of padding, * | unexpected end of file | S-34, the padding takes the record over the limit
+waits | tls13-record-layer-limits | * Finished msg, with * bytes of record layer padding* | unexpected end of file | S-34, the padding takes the record over the limit
+alert:bad_record_mac | tls13-record-layer-limits | too big ciphertext with size 2**14 + 256 andfuzzed tag * | * | S-34, the length is not looked at, and the tag is refused
+
+# S-35: what a peer must not send, and ktls does not mind.
+waits | tls13-ccs | CCS message after Finished message | unexpected end of file | S-35, a ChangeCipherSpec too late
+waits | tls13-multiple-ccs-messages | * | unexpected end of file | RFC 8446 5 has each ChangeCipherSpec dropped until the client's Finished, and sets no number
+sends:Handshake(server_hello) | tls13-obsolete-curves | * | unexpected end of file | S-35, an obsolete group beside one that ktls has
+sends:Handshake(server_hello, hello_retry_request) | tls13-obsolete-curves | * in key_share and secp256r1 in supported_groups (inconsistent extensions) | unexpected end of file | S-35, a key share for a group that supported_groups does not name
+sends:Handshake(server_hello) | tls13-shuffled-extentions | HRR reversed order of * | unexpected end of file | S-35, a second ClientHello that is not the first one again
+sends:Handshake(server_hello) | invalid-compression-methods | only deflate compression method | unexpected end of file | S-35, no null compression in the list
+sends:Handshake(server_hello) | point-extension | * ec_point_formats* | unexpected end of file | S-35, no uncompressed format in the list
+
+# S-23: the alert is lost when the socket closes with the client's bytes unread.
+sometimes alert:handshake_failure | ssl-death-alert | SSL Death Alert * | * | S-23, or not: the script offers CBC suites alone, and here the alert came through
+sometimes closes | ssl-death-alert | SSL Death Alert * | TLS handshake failed: SSL - The handshake negotiation failed | S-23, the alert is lost with the socket
+
+# Refused under another alert than the script's.
+alert:unsupported_certificate | certificate-malformed | fuzz * | TLS handshake failed: SSL - Processing of the Certificate handshake message failed | a Certificate that does not parse
+alert:handshake_failure | tls13-signature-algorithms | empty list of signature methods | * | an empty list, which Mbed TLS takes for one with nothing in common
+alert:decode_error | invalid-compression-methods | invalid compression methods | * | Mbed TLS takes 16 compression methods at most, and calls more a message that does not parse
+
+# What ktls does not have. The script is for a server that does.
+alert:handshake_failure | tls13-0rtt-garbage tls13-version-negotiation tls13-certificate-compression tls13-session-resumption certificate-verify-malformed-sig aes-gcm-nonces downgrade-protection | * | * | offers CBC suites alone under TLS 1.2
+alert:handshake_failure | tls13-symetric-ciphers | check connection with TLS_AES_128_CCM_* | * | ktls has no CCM suite
+alert:handshake_failure | tls13-eddsa | ed* only | * | offers EdDSA alone
+alert:handshake_failure | tls13-ecdsa-support | Test with ecdsa_brainpool* | * | offers a Brainpool curve alone
+alert:handshake_failure | tls13-ecdsa-support | Test with ecdsa_secp* | * | the server's key is on P-256, and the client takes another curve alone
+alert:handshake_failure | ecdsa-sig-flexibility | connect with sha*+ecdsa only | * | offers SHA-1 or SHA-224 alone
+alert:protocol_version | tls13-version-negotiation version-numbers downgrade-protection | * | * | ktls has no version that is offered
+closes | version-numbers | high record version (3, 254), * | * | a record version above TLS 1.3's, which RFC 8446 5.1 has a server ignore. No client sends one
+sends:Handshake(server_hello) | tls13-eddsa | ecdsa_* only | TLS handshake failed: SSL - The handshake negotiation failed | RFC 8446 4.1.1's handshake_failure does come, after the ServerHello
+sends:Handshake(server_hello) | tls13-pkcs-signature | rsa_pkcs1_* signature | TLS handshake failed: SSL - The handshake negotiation failed | RFC 8446 4.1.1's handshake_failure does come, after the ServerHello
+sends:Handshake(server_hello) | tls13-rsa-signatures | tls13 signature rsa_pss_pss_* | TLS handshake failed: SSL - The handshake negotiation failed | RFC 8446 4.1.1's handshake_failure does come, after the ServerHello
+sends:Handshake(server_hello) | tls13-ecdsa-support | Test with ecdsa_sha* | TLS handshake failed: SSL - The handshake negotiation failed | RFC 8446 4.1.1's handshake_failure does come, after the ServerHello
+sends:Handshake(certificate) | tls13-certificate-compression | * | unexpected end of file | RFC 8879 4 lets a server send its Certificate as it is
+sends:Handshake(server_hello) | tls13-certificate-compression | * | unexpected end of file | RFC 8446 4.2 has a server ignore an extension that it does not know, malformed or not
+sends:Handshake(certificate) | tls13-client-certificate-compression | Send empty certificate | unexpected end of file | RFC 8879 4 lets a server send its Certificate as it is
+other:Server did not send extension(s): compress_certificate | tls13-client-certificate-compression | * | unexpected end of file | ktls does not take compressed certificates (RFC 8879)
+other:AssertionError | tls13-client-certificate-compression | * uncompressed_size | unexpected end of file | the script compresses with what the server asked for, and ktls asked for nothing
+closes | tls13-client-certificate-compression | * | TLS handshake failed: invalid input data | S-29, a CompressedCertificate over about 16 KB, which ktls did not ask for
+garbled | tls13-client-certificate-compression | * | TLS handshake failed: SSL - An unexpected message was received from our peer | S-24, a CompressedCertificate, which ktls did not ask for
+waits | tls13-post-handshake-auth | * | unexpected end of file | RFC 8446 4.6.2 lets a server ask for a certificate after the handshake, and ktls does not
+other:Server did not send extension(s): pre_shared_key | tls13-session-resumption | session resumption - PSK_ONLY | - | a client that offers psk_ke alone gets a full handshake
+sends:ApplicationData(len=41) | tls13-keyupdate-from-server | post-handshake KeyUpdate msg from server | unexpected end of file | RFC 8446 4.6.3 lets a server send a KeyUpdate, and ktls does not (T2)
+other:Unexpected signature algorithms. Got: * | certificate-request tls13-certificate-request tls13-certificate-verify tls13-ecdsa-in-certificate-verify@p256 tls13-ecdsa-in-certificate-verify@p384 tls13-ecdsa-in-certificate-verify@p521 | check sigalgs in cert request | unexpected end of file | ktls's own list (T1), where the script wants its own
+other:Expected extension not matched for type signature_algorithms, * | tls13-certificate-request | verify extensions in CertificateRequest | unexpected end of file | ktls's own list (T1), where the script wants its own
+sends:ApplicationData(len=41) | tls13-connection-abort | After NewSessionTicket | unexpected end of file | RFC 8446 4.2.9 has no ticket for a client that names no PSK mode, and this one names none
+
+# TLS 1.2 renegotiation, which ktls refuses with the warning that RFC 5246 7.2.2 has for it.
+alert:no_renegotiation | interleaved-application-data-in-renegotiation interleaved-application-data-and-fragmented-handshakes-in-renegotiation | * | unexpected end of file | ktls does not renegotiate
+sends:ApplicationData(len=41) | renegotiation-disabled | * | * | RFC 5246 7.2.2 has the connection go on. The test server has answered the first half of the script's request
+sends:ApplicationData(len=41) | renegotiation-disabled-client-cert | * | unexpected end of file | RFC 5246 7.4.1.1 lets a server ask for a renegotiation, and ktls does not
+
+# The script's own faults.
+waits | certificate-request certificate-verify certificate-verify-malformed | sanity | unexpected end of file | RFC 5246 7.2 has alerts of level 1 and 2, and the script says goodbye with one of level 0, which Mbed TLS ignores
+waits | certificate-request | check cert types in cert request | unexpected end of file | RFC 5246 7.2 has alerts of level 1 and 2, and the script says goodbye with one of level 0, which Mbed TLS ignores
+waits | certificate-request | with certificate | unexpected end of file | RFC 5246 7.2 has alerts of level 1 and 2, and the script says goodbye with one of level 0, which Mbed TLS ignores
+other:AttributeError: 'NoneType' object has no attribute 'lower' | dsa-in-certificate-verify | * | unexpected end of file | it cannot sign with DSA and an RSA key
+other:TypeError: 'NoneType' object is not callable | dsa-in-certificate-verify | sanity | unexpected end of file | it cannot sign with DSA and an RSA key
+
+# What the sample does not reach.
+[all]
+closes | tls13-signature-algorithms | * | TLS handshake failed: invalid input data | S-29, a message over about 16 KB is refused, without an alert
+closes | tls13-version-negotiation | SSL 2.0 ClientHello with * | TLS handshake failed: SSL - An invalid SSL record was received | an SSLv2 ClientHello is refused as it must be (RFC 6176 3), and without an alert (S-32)
+sends:Handshake(server_hello, hello_retry_request) | tls13-no-unknown-groups | long list of unknown (between 1 and 259) | unexpected end of file | RFC 8446 4.2.7 has groups that ktls does have in that range
+other:Expected extension not matched for type key_share, * | tls13-no-unknown-groups | long list of unknown (between 1 and 259) plus a recognised group | unexpected end of file | groups that ktls has are in that range, and it chooses one of them
+other:ApplicationData of unexpected size: 16383, expected: 16384 | tls13-lengths | length: 16384 | unexpected end of file | Mbed TLS puts 16,383 bytes in a TLS 1.3 record at most, and the last one in the next
+closes | certificate-verify-malformed | * | TLS handshake failed: a signature does not verify | S-32, a signature that does not verify
+alert:decode_error | certificate-malformed | fuzz empty certificate * | * | a Certificate that does not parse
+sends:Handshake(server_hello) | tls13-signature-algorithms | only * sigalgs | TLS handshake failed: SSL - The handshake negotiation failed | RFC 8446 4.1.1's handshake_failure does come, after the ServerHello
+waits | certificate-malformed | sanity - no client cert | unexpected end of file | RFC 5246 7.2 has alerts of level 1 and 2, and the script says goodbye with one of level 0, which Mbed TLS ignores
+closes | tls13-keyupdate | two KeyUpdates, first fragmented, * | TLS session failed: SSL - An invalid SSL record was received | T2, ktls does not take a KeyUpdate, and S-32 is why no alert says so
+alert:handshake_failure | tls13-signature-algorithms | * schemes | * | S-33, the algorithm that ktls has comes after the first 19
+alert:handshake_failure | tls13-signature-algorithms | unique and well-known sig_algs, rsa algorithms last | * | S-33, the algorithm that ktls has comes after the first 19
+sends:Handshake(server_hello, hello_retry_request) | tls13-obsolete-curves | secp256r1 and secp224r1 in supported_groups, secp224r1 in key_share - HRR | unexpected end of file | S-35, an obsolete group beside one that ktls has

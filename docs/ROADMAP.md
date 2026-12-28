@@ -2,43 +2,23 @@
 
 **Start here (2026-12-28).** 0.2.2 is the published version (2026-12-28, tag `v0.2.2`). The order of what comes next:
 
-1. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
-2. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
+1. **0.2.3: S-27**, a client that sends TLS 1.3 early data loses its connection. The maintainer chose the fix on 2026-12-28: build
+   Mbed TLS's early-data code in, and keep it off at run time.
+2. **What `tools/tlsfuzzer.sh` found besides**, to be decided one by one. S-29 (Medium: a handshake message over about 16 KB) needs
+   a patch to Mbed TLS, like T2 and S-24. S-31, S-32 and S-23 could be fixed in ktls.
 3. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+4. **The audit's areas A to K.** The tools of TRIAGE section 5.3 that are still to build are BoGo, TLS-Anvil,
+   testssl.sh and the interop matrix.
 
 **Before any of them, look at the Mbed TLS watch** (`.github/workflows/mbedtls-watch.yml`, daily). When a run of it fails, vendor
 that release first. Its first run passed on 2026-12-28, so 4.1.2 was the newest then. It is due at 06:23 UTC and came at 16:57:
 GitHub starts scheduled runs late when it is busy, and may drop one.
 
-**The plan for `tools/tlsfuzzer.sh`**, from a trial on 2026-12-27:
-- **The server** is a kama program in `tools/tlsfuzzer/`, with this package as a path dependency: a `TlsStream` over a
-  `TcpStream`. So it tests what a user runs.
-  - It takes one connection at a time, and each worker has its own process and port. kama refuses to `spawn` an isolate in a
-    loop, and tlsfuzzer opens one connection at a time.
-  - It answers every read that ends in a newline. A test may send a bare line where another sends a whole GET.
-  - After a failed read it drops the stream without `close()`. A close_notify after the fatal alert fails the test.
-  - A second configuration requires a client certificate, for the 20 scripts that take `-k` and `-c`. A third has an ECDSA
-    identity, which the trial did not cover.
-- **What it fetches**, pinned, into `out/`, and never tracked (tlsfuzzer is GPLv2, and tlslite-ng LGPLv2):
-  - tlsfuzzer has no releases, so its pin is a commit. `51aad6e9ae42f5b045fa9b76129fe0746631784d` was the newest. Its `scripts/`
-    are links to one stub, and the tests are in `tlsfuzzer/_apps/`.
-  - It wants `tlslite-ng==0.9.0b2`, which needs `ecdsa` (0.19.1) and `six` (1.17.0). The three wheels are pure Python, and
-    unpacked into one directory on `PYTHONPATH` they need no pip. `test-tls13-mlkem.py` also wants kyber-py, and can wait for T4.
-- **The runner** is ours. tlsfuzzer's own (`tests/scripts_retention.py`) runs one script at a time. Six workers did 199 runs in
-  51 s, with `-n 2` for two sampled cases of each script. The choice comes from Python's `random`, so a `sitecustomize.py` that
-  seeds it makes a run repeatable.
-- **The baseline** is the work. Each script takes `-e CASE` to leave a case out, and `-x CASE -X MESSAGE` to expect one failure
-  and no other. So a line can hold a reason, as in `tools/limbo/expected.txt`. In the trial:
-  - 49 scripts take `-C SUITE`. 36 of those are for TLS 1.2, and with `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` 27 of them pass
-    their first case;
-  - 61 runs offer nothing but RSA or finite-field key exchange, or CBC, and get `handshake_failure`. That is right;
-  - 32 runs send a ClientHello with no extensions at all, and get `decode_error`. Mbed TLS wants the extensions' length once TLS
-    1.3 is on. ktls would refuse such a client anyway (S-19), but by another name;
-  - 47 runs pass their first case and then differ. **Start with these.** Among them are records over the size limit, empty
-    alerts, a zero content type, two-byte ChangeCipherSpecs, KeyUpdate (T2) and key shares of the wrong length.
-- `test-bleichenbacher-*`, `test-lucky13.py` and `test-tls13-minerva.py` measure time. ktls has no RSA key exchange and no CBC,
-  so only the last one bears on it.
-- It runs in a container with no network once it has what it fetches. CI's `limbo` job is the model.
+**`tools/tlsfuzzer.sh` was built on 2026-12-28.** AGENTS.tls.md has how it works and its rules, and SECURITY_AUDIT.md its runs. It
+found S-27 to S-35. What it does not cover:
+- timing. `test-tls13-minerva.py` measures ECDSA signatures and needs more software, so it is left for area E;
+- ML-KEM, until T4, and record size limits (RFC 8449), which ktls does not offer;
+- a ktls client. tlsfuzzer tests servers only. BoGo and TLS-Anvil test both.
 
 **0.2.2** (2026-12-28, tag `v0.2.2`, `0d50023`) is S-25 and S-26, which a user reported on 2026-12-28, and the maintainer put
 before the tlsfuzzer tool the same day.

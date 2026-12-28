@@ -25,7 +25,8 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | `tools/keychain.sh` (roots in macOS's real Keychain) | built 2026-12-28 | A CA that an administrator trusted for TLS, for everything, or for mail alone, one denied, one without settings, and one of Apple's roots denied. macOS writes each, and the import reads it back (S-25). 2026-12-28, CI's macOS job (macOS 26, arm64) on `f1d6fa0`: all as it should be. It changes the machine's trusted roots, so it runs only there. A root in the user's own settings needs a password dialog, and is not in it. |
 | `tools/fuzz.sh` (libFuzzer on `ktls.h`'s buffer API) | built 2026-10-26 | Four targets (`fuzz_server`, `fuzz_client`, `fuzz_cert`, `fuzz_load`), with ASan, UBSan and LSan, and PSA's key-slot count checked after each input. Every stream seed replays to the end of its handshake under the harness's deterministic RNG and clock. Shown to catch a one-byte overrun in `ktls_copy_out` (on the first corpus input) and a leaked buffer on a CRL error path (LSan, within two minutes). 2026-10-26, kama-dev (clang 18, Linux aarch64), fork mode. The first runs stopped at once on S-12. The runs after it:<br>- `fuzz_server`, 1 h on 3 processes: 1.21 M inputs;<br>- `fuzz_client`, 1 h on 3 (2.32 M), then 20 min on 4 with the IP-over-TLS-1.2 variants (1.51 M);<br>- `fuzz_load`, 30 min on 3: 74.7 M;<br>- `fuzz_cert`, which stopped after 8 s on S-14 and then ran 30 min on 6 (91.8 M) and 10 min on 2 (9.7 M).<br>No other crash, leak, key-slot leak, timeout or OOM. libFuzzer's fork driver leaked in its own process at exit twice; that is suppressed in `tools/fuzz/lsan.supp`, and a planted leak is still caught in fork mode.<br>`fuzz.sh coverage` over the corpus and the runs' finds: 97.8% of `csrc/ktls.c`'s 803 lines, and 117 of 119 functions. The lines not reached:<br>- `ktls_version` and `ktls_strlen`;<br>- two allocation and I/O failures;<br>- the early-data key-log labels (0-RTT is off);<br>- the SHA-512 end-point branch;<br>- a write retried after a ticket;<br>- `ktls_buffer_append`'s reclaim, which needs over 16 KiB buffered. That one is S-2's, whose fix brings a C unit test.<br>2026-12-27, on 0.1.10: every stream seed replays, and `smoke` is clean.<br>2026-12-27, on 0.2.0, the first long runs on Mbed TLS 4.1.2, at `b66934e`: `fuzz_server` and `fuzz_client`, 30 min each on 3 processes (0.49 M and 1.49 M inputs), and `fuzz_cert`, 5 min on 6 (30.0 M). No crash, leak, key-slot leak, timeout or OOM. Coverage: 97.4% of `csrc/ktls.c`'s 955 lines, and 140 of 142 functions; `ktls_version` and `ktls_strlen` are the other two.<br>The same day, on 0.2.1, at `4709fdd`: every stream seed replays, `smoke` is clean, and `fuzz_server` and `fuzz_client` ran 30 min each on 3 processes (1.00 M and 1.49 M inputs). No crash, leak, key-slot leak, timeout or OOM. The harness then began to read every byte of a session's output, and ran 3 min more of each. Coverage: 97.8% of `csrc/ktls.c`'s 968 lines, and 144 of 146 functions, the same two missing. |
 | `tools/limbo.sh` (x509-limbo) | built 2026-10-26 | x509-limbo at `1080e565`, 9,802 testcases. 2026-10-26: no internal error and no sanitizer report, under ASan and UBSan on macOS arm64 (Apple clang 21) and under ASan, UBSan and LSan on Linux aarch64 in `kama-dev` (clang 18). The answers: 8,923 agree, 47 accept what limbo refuses, 816 refuse what it accepts, 16 skipped, none hang. Every disagreement is in `tools/limbo/expected.txt` with its finding. Shown to catch a harness that ignores the validation time, a baseline missing a line, and a stale line. The first harness for Mbed TLS (x509-limbo issue #168). 2026-12-27, on 0.1.10: the same counts on both systems, with two lines moved by Mbed TLS 4.1.2 (S-9). The same day, on 0.2.0, on both: 8,930 agree, 38 accept, 818 refuse and 16 skipped. 13 answers changed from 0.1.10:<br>- ten chains that limbo refuses are refused now: five for S-7, two for T11, `public-suffix-wildcard-san` and `v1-cert` (S-8), and `rfc5280::nc::permitted-dns-match-noncritical`;<br>- `underscore-dns` is accepted again (S-9, on purpose);<br>- two valid chains are refused: `webpki::nc::permitted-dns-match-noncritical`, because T3 fails closed, and `tc57` (S-10).<br>The same day, on 0.2.1, on both: the same counts, and no answer changed. |
-| TCP server for tlsfuzzer, testssl.sh, TLS-Anvil | tried, not built | 2026-12-27, a throwaway kama server over TCP, on Linux aarch64: 199 runs of 164 tlsfuzzer scripts, with 2 sampled cases each, in 51 s. 26 runs passed whole. Most of the others offer only suites, groups or versions that ktls refuses, so the tool needs a baseline (ROADMAP has the plan). The server never stopped. 0.2.0 and 0.2.1 gave the same answer in 739 of the 740 cases that both ran, and the other one is S-23. It also found S-24. |
+| `tools/tlsfuzzer.sh` (tlsfuzzer's scripts against a kama server over TCP) | built 2026-12-28 | tlsfuzzer at `51aad6e9`, 168 scripts: 86 run, 72 offer nothing that ktls takes and have to be refused, and 10 are skipped. 2026-12-28, on 0.2.2 (kama 0.9.1073):<br>- the default sample, about 4,000 cases in a minute: five runs on Linux aarch64 in `kama-dev`, with no network, gave one answer, and so did macOS arm64 under ASan and UBSan. The number of cases differs, because one script goes on until a shared secret starts with a zero;<br>- `--all`, on Linux: about 56,000 cases in 11 minutes. The server never crashed.<br>Every case that ends otherwise than its script wants has a line in `tools/tlsfuzzer/expected.txt`, with its reason. They are S-16, S-23, S-24, S-27 to S-35, T1 and T2, what ktls does not have, and faults in five of the scripts. Shown to catch a server that offers suites the list leaves out, one that crashes, one that sends no alert for a bad MAC, a missing line, a stale line, a line that lets ktls go on without a finding, and a script without a line in `runs.txt`. The trial of 2026-12-27 found S-23 and S-24. |
+| testssl.sh, TLS-Anvil | not started | The server in `tools/tlsfuzzer/` can serve both. |
 | BoGo shim | not started | |
 | Interop matrix (OpenSSL, Go, rustls) | not started | Phases 4, 5 and 9 each checked OpenSSL once, by hand, and so did 0.2.0 and 0.2.1. |
 
@@ -35,7 +36,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 |---|---|---|
 | A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. The fuzz runs reach 144 of `ktls.c`'s 146 functions, and found S-14 (fixed) and S-12 (upstream's). Read so far: the buffers (S-2, S-21, both fixed). |
 | B. Certificate verification | in progress | `tools/limbo.sh` built and run: T3 and T11 confirmed, S-5, S-7 to S-11. Next: ktls's own rules beside it (TRIAGE §5.2 B). |
-| C. The protocol | not started | T1, T14, S-15, S-17, S-19 and S-20 (fixed), T2, S-16, S-23, S-24. Upstream #10890 and #10708 are to check. |
+| C. The protocol | in progress | `tools/tlsfuzzer.sh` built and run: S-27 to S-35. T1, T14, S-15, S-17, S-19 and S-20 (fixed), T2, S-16, S-23, S-24. Upstream #10890 is part of S-32, and #10708 is to check. Next: a ktls client under the same treatment (BoGo or TLS-Anvil). |
 | D. Resumption | in progress | `shared_tickets_test`. Upstream #10916 is to check against `TlsSession`. |
 | E. Secrets | in progress | S-1 (fixed). The wiping design for what crosses into kama (T7). |
 | F. Concurrency | in progress | `sanitize.sh thread` is clean, with a known blind spot (S-3). |
@@ -548,6 +549,125 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Regression test:** `identity_test`'s `unreadableTests`, for each setter.
 - **State:** fixed in 0.2.2.
 
+#### S-27 · Medium · C · A client that sends TLS 1.3 early data loses its connection to a ktls server
+
+- **Evidence:** 2026-12-28, tlsfuzzer's `test-tls13-0rtt-garbage.py`. Seven of its nine cases fail for this, "handshake with
+  invalid 0-RTT" among them. The server says "Verification of the message MAC failed", or "An unexpected message was received"
+  after a HelloRetryRequest.
+  - The same with a real client: OpenSSL 3.6.4's `s_client`, with a session from an `s_server` that takes early data, and
+    `-early_data`. Against ktls it ends with "decryption failed or bad record mac". Against an `s_server` that takes none, on the
+    same certificate, it reports "Early data was rejected", finishes the handshake and gets its answer.
+  - RFC 8446 section 4.2.10 has a server that wants no early data skip it: it discards records that do not decrypt, or, after a
+    HelloRetryRequest, every application data record. Mbed TLS 4.1.2 has that code (`ssl_msg.c`), but only under
+    `MBEDTLS_SSL_EARLY_DATA`. ktls builds without it, and has an `#error` against it, since 0-RTT data can be replayed.
+- **Reach:** a client sends early data only with a ticket that allows it, and ktls issues none. So it takes a name that another
+  server answered before, or answers beside ktls: a migration, or a mixed fleet. Such a client fails, and goes on failing if it
+  offers the same ticket again. Nothing is accepted that should not be.
+- **Fix:** to decide. Upstream's option can be built in and left off at run time (`mbedtls_ssl_conf_early_data`, whose default is
+  off), so that early data is skipped and never accepted. The `#error` would become a check of that. How much is skipped has a
+  limit of its own, 1,024 bytes by default, which is less than one record.
+- **State:** open.
+
+#### S-28 · Info · C · A ClientHello without extensions is refused as one that does not parse
+
+- **Evidence:** 2026-12-28, the tlsfuzzer scripts that send one, listed together in `tools/tlsfuzzer/runs.txt`. The alert is
+  `decode_error`. Mbed TLS wants the extensions' length once TLS 1.3 is built in (`ssl_tls13_server.c`), and RFC 8446
+  section 4.1.2 warns a server of clients from before TLS 1.3 that send none.
+- **Reach:** diagnosis only. Such a client names no signature algorithm, so ktls would refuse it with `handshake_failure` (S-19).
+- **Fix:** none here. Report it upstream.
+- **State:** open upstream.
+
+#### S-29 · Medium · C · A handshake message over about 16 KB ends the handshake
+
+- **Evidence:** 2026-12-28, tlsfuzzer's `test-large-hello.py`, `test-record-layer-fragmentation.py` and six more, against a
+  server. The server says "invalid input data", and sends no alert (S-32).
+  - A client does the same with a real server. An OpenSSL 3.6.4 `s_server` with a certificate of 17,155 bytes, for 700 names: a
+    ktls client fails under TLS 1.2 and 1.3, and `s_client` connects under both. With 400 names, 9,956 bytes, both connect. On
+    the internet, `1000-sans.badssl.com` sends a Certificate message of 29,770 bytes, and a ktls client fails on it.
+  - TLS allows a handshake message of up to 2^24 - 1 bytes, cut over as many records as it takes (RFC 8446 sections 4 and 5.1).
+    Mbed TLS 4.1.2 puts one together in the input buffer that holds one record (`mbedtls_ssl_prepare_handshake_record` and
+    `mbedtls_ssl_fetch_input` in `ssl_msg.c`). `MBEDTLS_SSL_IN_CONTENT_LEN` cannot be raised over 16,384 (`ssl_misc.h:361`).
+  - A message whose first record ends within its four-byte header is refused too, on purpose ("To simplify the code"). RFC 8446
+    allows that cut.
+- **Reach:** interop, in both roles. A client cannot reach a server whose certificate has many names, or whose chain is long. A
+  server refuses a client whose chain is that long. ML-DSA certificates would bring this to ordinary servers: an
+  ML-DSA-65 key and signature take 5,261 bytes, so a chain of three is there.
+- **Fix:** to decide. It needs a change to Mbed TLS, so a patch beside T2's, and an upstream report. A larger message needs a limit
+  of its own, or a peer decides how much memory a handshake takes. OpenSSL's default for a certificate chain is 100 KB.
+- **State:** open.
+
+#### S-30 · Low · C · An RSA-PSS signature is taken with a salt of any length
+
+- **Evidence:** 2026-12-28, tlsfuzzer's `test-tls13-certificate-verify.py`, "check signature with salt length 0" and two more. A
+  whole TLS 1.3 handshake with a client certificate, signed with a salt of 0 or 33 bytes, finishes and gets its answer.
+  - RFC 8446 section 4.2.3: "The length of the Salt MUST be equal to the length of the output of the digest algorithm". Mbed TLS
+    verifies with `PSA_ALG_RSA_PSS_ANY_SALT` (`mbedtls_pk_verify_ext`), so a server's signature is held to no more than that.
+- **Reach:** none known. The signature is still one by the certificate's key, over this handshake.
+- **Fix:** upstream's. Report it.
+- **State:** open upstream.
+
+#### S-31 · Low · C · Under TLS 1.3 an ECDSA key's curve is not held to the one that its algorithm names
+
+- **Evidence:** 2026-12-28, tlsfuzzer's `test-tls13-ecdsa-in-certificate-verify.py`, with client keys on P-256, P-384 and P-521. A
+  P-256 key that signs as `ecdsa_secp384r1_sha384` finishes the handshake and gets its answer, and so do the other pairs. A
+  signature whose hash is not the algorithm's is refused.
+  - RFC 8446 section 4.2.3 ties each of these algorithms to its curve. `ssl_tls13_parse_certificate_verify` compares the key's
+    type and the hash, and no curve.
+  - The comment on `SignatureScheme` says that a scheme names only a hash under TLS 1.2, which reads as if TLS 1.3 held the
+    curve. So `signatureAlgorithms(only: [EcdsaSecp384r1Sha384])` lets a P-256 key through.
+- **Reach:** a caller who narrows the list to require a stronger curve does not get that. The key must still be the certificate's.
+- **Fix:** to decide. ktls has the peer's certificate in its verify callback, and could hold the curve to the list there.
+- **State:** open.
+
+#### S-32 · Info · C · Most malformed records and messages end the connection without an alert
+
+- **Evidence:** 2026-12-28, 18 tlsfuzzer scripts. The connection ends, as it must, and the peer is not told why. Mbed TLS's record
+  layer sends an alert for a bad MAC alone (`ssl_get_next_record`). Every other error of it returns as it is
+  (`mbedtls_ssl_handle_message_type`), and so do some of the handshake's:
+  - an empty alert, a record of no type, a ChangeCipherSpec of two bytes, a record over the limit;
+  - a handshake message with another type in its middle, or one that comes after the handshake, which is upstream's #10890;
+  - a key share or a point that is not one, a ClientKeyExchange or a TLS 1.2 CertificateVerify that does not parse, and a client's
+    TLS 1.2 signature that does not verify;
+  - the case of S-16, and those of S-29.
+- **Reach:** diagnosis only. RFC 8446 section 6.2 asks for an alert, and a peer that gets none may take it for a broken network.
+- **Fix:** to decide. `ktls_handshake` and `ktls_read` see the error, and could send the alert that it stands for when Mbed TLS
+  has sent none. That would cover S-16 too.
+- **State:** open.
+
+#### S-33 · Low · C · A TLS 1.3 server reads the first 19 signature algorithms of a client, and no more
+
+- **Evidence:** 2026-12-28, tlsfuzzer's `test-tls13-signature-algorithms.py`, "tolerance 213 methods" and longer, and "unique and
+  well-known sig_algs, rsa algorithms last", which has 23 before the first one that ktls can use. The client is refused with
+  `handshake_failure`. `mbedtls_ssl_parse_sig_alg_ext` keeps 19
+  (`MBEDTLS_RECEIVED_SIG_ALGS_SIZE`), whether Mbed TLS knows them or not. Under TLS 1.2 it counts only those it has.
+- **Reach:** no client known today. OpenSSL 3.6.4 offers 26, with `rsa_pss_rsae_sha256` 15th, and connects. The post-quantum
+  algorithms go first in such a list, so a few more of them would reach the limit.
+- **Fix:** upstream's: under TLS 1.3 count only the algorithms it has, as under TLS 1.2. Report it, and carry it with T2's patch if
+  the lists grow first.
+- **State:** open upstream.
+
+#### S-34 · Info · C · A TLS 1.3 record that its padding takes over the limit is accepted
+
+- **Evidence:** 2026-12-28, tlsfuzzer's `test-tls13-record-layer-limits.py`. RFC 8446 section 5.4 limits a record's content, its type
+  and its padding to 2^14 + 1 bytes together, and section 5.2 the encrypted record to 2^14 + 256. Mbed TLS compares the content
+  alone, after it has taken the padding off (`ssl_prepare_record_content`).
+- **Reach:** none. The input buffer has the room, and a record that does not fit it is refused (S-29 has the words).
+- **Fix:** none here. Report it upstream.
+- **State:** open upstream.
+
+#### S-35 · Info · C · Not a defect: what a peer must not send, and ktls does not mind
+
+- **Evidence:** 2026-12-28, tlsfuzzer. In each of these RFC 8446 or RFC 5246 forbids a peer to send something, and ktls goes on
+  with what is good in it:
+  - under TLS 1.3, a ChangeCipherSpec after the client's Finished (section 5). More than one before it is within the RFC, which
+    has each dropped;
+  - a key share for a group that `supported_groups` does not name (section 4.2.8), or an obsolete group beside a good one (4.2.7);
+  - a second ClientHello that is not the first one again (section 4.1.2);
+  - under TLS 1.2, compression methods without the null one, and point formats without the uncompressed one.
+- **Reach:** none. The group, the suite and the version are still chosen from ktls's lists, and the whole exchange is under the
+  Finished. An endless run of ChangeCipherSpecs costs a peer what it costs ktls.
+- **State:** not a defect. Kept in `tools/tlsfuzzer/expected.txt`, so a change in Mbed TLS's behaviour shows.
+
 ### Upstream issues to assess
 
 These are open Mbed TLS issues from 2026-08 that bear on how ktls uses Mbed TLS. Each becomes a finding, or "not a
@@ -557,6 +677,6 @@ finding", once checked.
   exported session after the connection ends. To check: what the `mbedtls_ssl_session` that `ktls_keep_ticket` keeps,
   and `TlsSession` holds, carries.
 - [#10890](https://github.com/Mbed-TLS/mbedtls/issues/10890) (C): an inappropriate post-handshake message closes the
-  connection without a visible `unexpected_message` alert.
+  connection without a visible `unexpected_message` alert. Confirmed on 2026-12-28 with tlsfuzzer: it is part of S-32.
 - [#10708](https://github.com/Mbed-TLS/mbedtls/issues/10708) (C): a handshake message may span a key change.
 - [#10881](https://github.com/Mbed-TLS/mbedtls/issues/10881) (C): KeyUpdate. This is T2.

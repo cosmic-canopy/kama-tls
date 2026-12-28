@@ -1,0 +1,14 @@
+{
+  "name": "tls_tlsfuzzer",
+  "version": "0.1.0",
+  "kind": "executable",
+  "kama": ">=0.9.1073",
+  "entry": "src/main.kama",
+  "dependencies": { "@kama/tls": { "path": "../.." } },
+  "modules": { ".": { "visibility": "internal" } },
+  "select": { "BUILD_TYPE": {
+      "ASAN": { "inherits": "DEBUG",
+                "cflags":  ["-fsanitize=address,undefined", "-fno-sanitize=function", "-fno-sanitize-recover=all",
+                             "-fno-omit-frame-pointer"],
+                "ldflags": ["-fsanitize=address,undefined"] } } }
+}

@@ -645,7 +645,7 @@ Each suite was checked against its own repository on 2026-10-24.
 | Fuzz harnesses (**built 2026-10-26**: `tools/fuzz.sh`) | crashes and hangs on hostile input, in what ktls adds | libFuzzer (`-fsanitize=fuzzer,address`) on `ktls.h`'s buffer API, as `tests/csrc/raw_client.c` drives it. Targets: a server fed ClientHellos, a client fed server flights, `ktls_cert_parse` with the names and end-point answers, the trust and CRL loaders, and the SNI matcher. Mbed TLS's own parsers have targets upstream (`programs/fuzz`; [OSS-Fuzz project](https://github.com/google/oss-fuzz/tree/master/projects/mbedtls)); whether OSS-Fuzz builds the 4.x line is unconfirmed | medium |
 | [x509-limbo](https://github.com/C2SP/x509-limbo) (**built 2026-10-26**: `tools/limbo.sh`) | path validation against the shared suite: RFC 5280, web PKI, BetterTLS's name-constraint and path-building cases, CRLs, CVE cases, pathologicals | a harness reads `limbo.json` on stdin and writes `LimboResult` JSON on stdout. [x509-limbo.com](https://x509-limbo.com/) lists OpenSSL, BoringSSL, Go, rustls-webpki and others, and **Mbed TLS has no harness**, so this one would be the first. It is the evidence for T3 | medium |
 | [BoGo](https://boringssl.googlesource.com/boringssl/+/HEAD/ssl/test/PORTING.md) (BoringSSL's `ssl/test/runner`) | thousands of TLS 1.2 and 1.3 client and server tests | a shim binary that connects to the runner's port and speaks its flags: here a `TlsStream` over a `TcpStream`. Exit 89 marks a test unimplemented, so the shim can start small. A JSON config lists `DisabledTests` and an `ErrorMap`. Go, rustls, NSS and Botan run it; rustls pins a BoringSSL revision, and so should this | large |
-| [tlsfuzzer](https://github.com/tlsfuzzer/tlsfuzzer) | servers only: the right alert for each malformed or hostile input, plus timing scripts (Lucky13, Bleichenbacher/Marvin) that bear on T1's CBC suites | `scripts/test-*.py -h host -p port` against a ktls server over TCP | medium |
+| [tlsfuzzer](https://github.com/tlsfuzzer/tlsfuzzer) (**built 2026-12-28**: `tools/tlsfuzzer.sh`) | servers only: the right alert for each malformed or hostile input, plus timing scripts (Lucky13, Bleichenbacher/Marvin) that bear on T1's CBC suites | `scripts/test-*.py -h host -p port` against a ktls server over TCP | medium |
 | [TLS-Anvil](https://github.com/tls-attacker/TLS-Anvil) | about 408 combinatorial RFC-compliance tests, both roles | Docker; it connects to a server, or listens while a trigger script makes the client connect | medium |
 | [testssl.sh](https://github.com/testssl/testssl.sh) | what a server offers and known flaws, seen from outside | Docker, against the same TCP server | small |
 | Interop matrix | real peers, both roles, TLS 1.2 and 1.3, resumption | OpenSSL `s_server` and `s_client`, as phases 4, 5 and 9 did by hand; then Go and rustls example programs, rustls for its own KeyUpdate (T2). Once T4 lands, [pq.cloudflareresearch.com](https://pq.cloudflareresearch.com/) and [test.openquantumsafe.org](https://test.openquantumsafe.org/) show the negotiated group | medium |
@@ -658,15 +658,16 @@ upstream's, and are not a re-run of it.
 ## 6. Order of work
 
 The maintainer changed this order on 2026-12-26, and 0.2.0 from step 4 went before the rest of step 3. It was published
-on 2026-12-27, with Mbed TLS 4.1.2 (SECURITY_AUDIT.md S-15). T13's step 1 followed as 0.2.1. The rest of step 3 is next,
-and starts with the TCP server for tlsfuzzer.
+on 2026-12-27, with Mbed TLS 4.1.2 (SECURITY_AUDIT.md S-15). T13's step 1 followed as 0.2.1. The rest of step 3 is next.
+It started with the TCP server for tlsfuzzer, which was built on 2026-12-28.
 
 1. **Housekeeping:** §2's items 1, 2 and 5. **Done 2026-10-25.**
 2. **The maintainer's decisions** in §7, before code that depends on them. **Done 2026-10-25.**
 3. **The audit**, opened 2026-10-25 in [SECURITY_AUDIT.md](SECURITY_AUDIT.md):
    1. the threat model ([THREAT_MODEL.md](THREAT_MODEL.md)), done;
    2. the tools: the AddressSanitizer run first, then the fuzz harnesses, the x509-limbo harness and the TCP server
-      for tlsfuzzer. The x509-limbo harness and the fuzz harnesses were built and run on 2026-10-26 (SECURITY_AUDIT.md);
+      for tlsfuzzer. The x509-limbo harness and the fuzz harnesses were built and run on 2026-10-26, and
+      `tools/tlsfuzzer.sh` on 2026-12-28 (SECURITY_AUDIT.md);
    3. areas A to K;
    4. findings, then fixes, each a patch release with its regression test.
 4. **The hardening the decisions call for:**

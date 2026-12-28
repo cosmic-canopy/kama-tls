@@ -1,0 +1,97 @@
+// The server that tools/tlsfuzzer.sh runs tlsfuzzer's scripts against: a `TlsStream` over a `TcpStream`, as a user of the
+// package writes one. `peer MODE CERTS` binds a free loopback port, prints its number, and serves one connection at a time
+// until it is killed. A script opens one connection at a time, and tools/tlsfuzzer/run.py gives each worker its own server.
+// It writes a line to standard error for each connection, with how it ended, which run.py puts beside the script's case.
+//
+// MODE is one of:
+//   rsa      the RSA identity, and nothing else set
+//   ec       the ECDSA P-256 identity
+//   client   rsa, and it asks for a client certificate from the test CA
+//   tickets  rsa, and it issues session tickets
+//   alpn     rsa, and it speaks "http/1.1" and "h2"
+//   echo     rsa, and it sends back what it reads, for the scripts that try every length
+//   tls12    rsa, and TLS 1.2 alone
+import { core::env::args, core::eprintln, core::println, std::collections::FixedArray, std::io::IoError, std::io::writeAll, std::net::SocketAddr,
+         std::net::TcpListener, std::net::TcpStream, std::time::Duration, tls::TlsConfig, tls::TlsError, tls::TlsStream,
+         tls::TlsVersion };
+
+// A setup step that failed: the harness is broken, so the server stops, and run.py reports it.
+fn T fail<T>(string msg) { panic(msg: msg); }
+
+fn void must(Result<Unit, TlsError> done, string what) { if (done.isErr()) { panic(msg: "setup: ${what}"); } }
+
+fn TlsConfig configure(const ref string mode, const ref string certs) {
+    Result<TlsConfig, TlsError> made = TlsConfig.server();
+    TlsConfig c = match (give made) { case Ok(value: x): give x; case Err(error: e): fail::<TlsConfig>(msg: "setup: server()"); };
+    string name = "server";
+    if (mode.equals(other: "ec")) { name = "server-ec"; }
+    string crt = "${certs}/${name}.crt";
+    string key = "${certs}/${name}.key";
+    string none = "";
+    must(done: c.identityFiles(certificate: crt, key: key, password: none), what: "identity");
+    if (mode.equals(other: "client")) {
+        string ca = "${certs}/ca.crt";
+        must(done: c.trustFile(path: ca), what: "trust");
+        must(done: c.requestClientCertificate(), what: "requestClientCertificate");
+    } else if (mode.equals(other: "tickets")) {
+        must(done: c.sessionTickets(lifetime: Duration.fromSecs(s: 7200)), what: "tickets");
+    } else if (mode.equals(other: "alpn")) {
+        must(done: c.alpn(protocol: "http/1.1"), what: "alpn");
+        must(done: c.alpn(protocol: "h2"), what: "alpn");
+    } else if (mode.equals(other: "tls12")) {
+        must(done: c.versions(min: TlsVersion::Tls12, max: TlsVersion::Tls12), what: "versions");
+    } else if (!mode.equals(other: "rsa") && !mode.equals(other: "ec") && !mode.equals(other: "echo")) {
+        panic(msg: "setup: no such mode");
+    }
+    return give c;
+}
+
+// Why the stream failed: the engine's words when it was the engine, and the transport's otherwise.
+fn string why(ref TlsStream<TcpStream> t, IoError e) {
+    return match (t.tlsError()) { case Some(value: x): x.message(); case None: e.message(); };
+}
+
+// One connection, from its handshake (which the first read runs) to its end, and the answer is how it ended. An orderly end
+// is answered with close(). After a failed read the stream is dropped without it, since a close_notify after the fatal alert
+// is a message no script expects.
+fn string talk(ref TlsStream<TcpStream> t, bool echo) {
+    FixedArray<uint8> buf = FixedArray.make(size: 20000);
+    string reply = "HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nok\n";
+    while (true) {
+        Result<isize, IoError> r = t.read(into: buf.viewMut());
+        isize n = match (r) { case Ok(value: k): k; case Err(error: e): { return why(t: ref t, e: e); } };
+        if (n == 0) { _ = t.close(); return "closed"; }
+        if (echo) {
+            Result<Unit, IoError> w = writeAll(w: t, bytes: buf.view().slice(from: 0, count: n));
+            if (w.isErr() || t.flush().isErr()) { return "a write failed"; }
+        } else if (buf[n - 1] == 10ui8) {
+            // Any read that ends a line gets the answer: a script may send a bare line where another sends a whole GET.
+            Result<Unit, IoError> w = writeAll(w: t, bytes: reply.bytes());
+            if (w.isErr() || t.flush().isErr()) { return "a write failed"; }
+        }
+    }
+}
+
+fn void serve(TcpStream s, const ref TlsConfig cfg, bool echo) {
+    Result<TlsStream<TcpStream>, TlsError> made = TlsStream::<TcpStream>.server(inner: give s, config: cfg);
+    match (give made) {
+        case Ok(value: t): { string end = talk(t: ref t, echo: echo); eprintln(s: give end); }
+        case Err(error: e): { panic(msg: "setup: session"); }
+    };
+}
+
+fn uint8 main() {
+    string mode = match (args().get(at: 0)) { case Some(value: a): copy a; case None: fail::<string>(msg: "usage: peer MODE CERTS"); };
+    string certs = match (args().get(at: 1)) { case Some(value: a): copy a; case None: fail::<string>(msg: "usage: peer MODE CERTS"); };
+    TlsConfig cfg = configure(mode: mode, certs: certs);
+    bool echo = mode.equals(other: "echo");
+    Result<TcpListener, IoError> bound = TcpListener.bind(host: "127.0.0.1", port: 0ui16);
+    TcpListener l = match (give bound) { case Ok(value: x): give x; case Err(error: e): fail::<TcpListener>(msg: "setup: bind"); };
+    Result<SocketAddr, IoError> at = l.localAddr();
+    uint16 port = match (at) { case Ok(value: a): a.port; case Err(error: e): fail::<uint16>(msg: "setup: localAddr"); };
+    println(s: "${port}");
+    while (true) {
+        Result<TcpStream, IoError> a = l.accept();
+        match (give a) { case Ok(value: s): { serve(s: give s, cfg: cfg, echo: echo); } case Err(error: e): { } };
+    }
+}

@@ -1,0 +1,71 @@
+# How each of tlsfuzzer's scripts is run, read by run.py. Every script of the suite has a line, so a new pin cannot bring one
+# in unseen. A name is the script's, without `test-` and `.py`, and `@word` after it tells two lines for one script apart.
+# Names that share everything else share a line.
+#
+#   run | NAMES | MODE | FLAGS
+#       MODE is the server's (src/main.kama). FLAGS are the script's own, with {certs} for the test certificates' directory
+#       and {gcm} for a TLS 1.2 suite that ktls has. `shards=N` lets N workers share the script's cases, for time alone.
+#       `most=N` lets no more than N share them under --all, for a script that takes much memory.
+#       `n=N` runs another number of cases than the default 40, and `n=none` is for a script that cannot be told a number.
+#   refused | NAMES | MODE | FLAGS | MESSAGE | REASON
+#       The script offers only what ktls refuses, so its first case runs alone, and has to fail with MESSAGE (`*` matches any
+#       text).
+#   skip | NAMES | REASON
+
+# TLS 1.3.
+run | tls13-0rtt-garbage tls13-ccs tls13-certificate-compression tls13-conversation tls13-count-tickets tls13-crfg-curves tls13-ecdhe-curves tls13-eddsa tls13-empty-alert tls13-finished tls13-finished-plaintext tls13-hrr tls13-invalid-ciphers tls13-keyshare-omitted tls13-keyupdate tls13-keyupdate-from-server tls13-legacy-version tls13-no-unknown-groups tls13-nociphers tls13-obsolete-curves tls13-pkcs-signature tls13-record-padding tls13-rsa-signatures tls13-serverhello-random tls13-shuffled-extentions tls13-signature-algorithms tls13-symetric-ciphers tls13-unencrypted-alert tls13-unrecognised-groups tls13-version-negotiation tls13-zero-content-type tls13-zero-length-data | rsa |
+run | tls13-dhe-shared-secret-padding tls13-large-number-of-extensions | rsa | shards=4
+run | tls13-multiple-ccs-messages | rsa | shards=2
+run | tls13-record-layer-limits | rsa | shards=8
+run | tls13-lengths | echo |
+run | tls13-ecdsa-support | ec |
+run | tls13-session-resumption tls13-connection-abort | tickets |
+run | tls13-certificate-request | client | n=none -k {certs}/client.key -c {certs}/client.crt
+run | tls13-certificate-verify | client | shards=6 -k {certs}/client.key -c {certs}/client.crt
+run | tls13-client-certificate-compression | client | -k {certs}/client.key -c {certs}/client.crt
+run | tls13-ecdsa-in-certificate-verify@p256 | client | shards=2 -k {certs}/client-ec256.key -c {certs}/client-ec256.crt
+run | tls13-ecdsa-in-certificate-verify@p384 | client | shards=2 -k {certs}/client-ec384.key -c {certs}/client-ec384.crt
+run | tls13-ecdsa-in-certificate-verify@p521 | client | shards=2 -k {certs}/client-ec521.key -c {certs}/client-ec521.crt
+run | tls13-post-handshake-auth | rsa | shards=3 -k {certs}/client.key -c {certs}/client.crt
+
+# TLS 1.2, with a suite that ktls has.
+run | ccs connection-abort conversation cve-2004-0079 cve-2016-6309 early-application-data ecdhe-rsa-key-exchange-with-bad-messages fuzzed-ciphertext hello-request-by-client interleaved-CKE-with-CCS interleaved-application-data-and-fragmented-handshakes-in-renegotiation interleaved-application-data-in-renegotiation invalid-client-hello-w-record-overflow invalid-compression-methods invalid-content-type no-mlkem-in-old-tls point-extension record-layer-fragmentation renegotiation-disabled truncating-of-client-hello version-numbers zero-length-data | rsa | -C {gcm}
+run | lengths | echo | -C {gcm}
+run | cve-2016-7054 | rsa | -C TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+run | ecdsa-sig-flexibility | ec | -C TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+# With -d these offer an ECDHE suite with AES-GCM in some of their cases, and CBC in the others.
+run | aes-gcm-nonces downgrade-protection ssl-death-alert | rsa | -d
+run | large-hello | rsa | most=4 -d
+run | certificate-verify-malformed-sig | client | -d -k {certs}/client.key -c {certs}/client.crt
+run | sslv2-connection sslv2-force-cipher sslv2-force-cipher-3des sslv2-force-cipher-non3des sslv2-force-export-cipher | rsa |
+run | certificate-malformed certificate-request certificate-verify certificate-verify-malformed | client | shards=4 -C {gcm} -k {certs}/client.key -c {certs}/client.crt
+run | dsa-in-certificate-verify | client | -C {gcm} -k {certs}/client.key -c {certs}/client.crt
+run | renegotiation-disabled-client-cert | rsa | -C {gcm} -k {certs}/client.key -c {certs}/client.crt
+
+# TLS 1.2 scripts whose suites cannot be chosen, and which offer none that ktls has.
+refused | aesccm alpn-negotiation atypical-padding client-compatibility client-hello-max-size encrypt-then-mac encrypt-then-mac-renegotiation export-ciphers-rejected extended-master-secret-extension fallback-scsv fuzzed-padding heartbeat invalid-server-name-extension invalid-server-name-extension-resumption large-number-of-extensions legacy-renegotiation message-skipping no-heartbeat ocsp-stapling renegotiation-changed-clienthello resumption-with-wrong-ciphers session-ticket-resumption sessionID-resumption sig-algs-renegotiation-resumption sslv2hello-protocol | rsa | -d | *: Alert(fatal, handshake_failure) | offers CBC or CCM suites alone
+refused | ecdhe-padded-shared-secret ecdhe-rsa-key-exchange ecdhe-rsa-key-share-random serverhello-random sig-algs signature-algorithms x25519 | rsa | | *: Alert(fatal, handshake_failure) | offers CBC suites alone
+refused | extended-master-secret-extension-with-client-cert | client | n=none -d -k {certs}/client.key -c {certs}/client.crt | *: Alert(fatal, handshake_failure) | offers CBC suites alone
+refused | rsa-sigs-on-certificate-verify | client | -d -k {certs}/client.key -c {certs}/client.crt | *: Alert(fatal, handshake_failure) | offers CBC suites alone
+refused | rsa-pss-sigs-on-certificate-verify | client | -k {certs}/client.key -c {certs}/client.crt | *: Alert(fatal, handshake_failure) | offers CBC suites alone
+refused | ecdsa-in-certificate-verify | client | -k {certs}/client-ec256.key -c {certs}/client-ec256.crt | *: Alert(fatal, handshake_failure) | offers CBC suites alone
+refused | tls13-non-support | tls12 | | *: Alert(fatal, handshake_failure) | offers CBC suites alone, beside TLS 1.3
+refused | cve-2016-2107 fuzzed-MAC fuzzed-plaintext | rsa | -C TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA | *: Alert(fatal, handshake_failure) | is for a CBC suite or an HMAC, and changes nothing under an AEAD suite
+refused | dhe-key-share-random dhe-no-shared-secret-padding dhe-rsa-key-exchange dhe-rsa-key-exchange-signatures dhe-rsa-key-exchange-with-bad-messages ffdhe-expected-params ffdhe-negotiation | rsa | | *: Alert(fatal, handshake_failure) | offers finite-field key exchange alone, which ktls has none of
+refused | dsa-sig-flexibility | rsa | -C TLS_DHE_DSS_WITH_AES_128_CBC_SHA | *: Alert(fatal, handshake_failure) | is for a DSA key
+refused | bleichenbacher-workaround invalid-rsa-key-exchange-messages TLSv1_2-rejected-without-TLSv1_2 | rsa | | *: Alert(fatal, handshake_failure) | offers RSA key exchange alone, which ktls has none of
+refused | chacha20 clienthello-md5 empty-extensions extensions fuzzed-finished invalid-cipher-suites invalid-client-hello invalid-session-id invalid-version message-duplication openssl-3712 truncating-of-finished truncating-of-kRSA-client-key-exchange unsupported-curve-fallback | rsa | | *: Alert(fatal, decode_error) | offers RSA key exchange or CBC suites alone, in a ClientHello without extensions (S-28 is why the alert is this one)
+refused | SSLv3-padding | rsa | | *: Alert(fatal, protocol_version) | offers SSL 3.0 alone
+
+# TLS 1.3 scripts that offer nothing ktls has.
+refused | tls13-ecdhe-brainpool-curves tls13-ffdhe-groups tls13-ffdhe-sanity | rsa | | *Unexpected closure from peer | offers Brainpool or finite-field groups alone (S-16 is why no alert comes)
+refused | tls13-psk_dhe_ke tls13-psk_ke | rsa | | *: Alert(fatal, missing_extension) | offers an external PSK alone, which ktls has none of
+refused | tls13-rsapss-signatures | rsa | | *: Alert(fatal, handshake_failure) | is for a certificate with an RSA-PSS key, which the server has none of
+
+skip | bleichenbacher-timing-marvin bleichenbacher-timing-pregenerate lucky13 | measures time, in RSA key exchange or CBC suites, and ktls has neither
+skip | tls13-minerva | measures the time of ECDSA signatures, with extra software. Open, for area E of the audit
+skip | record-size-limit | is for RFC 8449, which ktls does not offer
+skip | eddsa-in-certificate-verify tls13-eddsa-in-certificate-verify | is for a client with an Ed25519 or Ed448 key, which ktls does not take
+skip | tls13-ecdsa-brainpool-in-certificate-verify | is for a client with a Brainpool key, which ktls does not take
+skip | tls13-mldsa-in-certificate-verify | is for a client with an ML-DSA key, which ktls does not take
+skip | tls13-mlkem | needs kyber-py, and is for ML-KEM, which ktls does not have yet (T4)
