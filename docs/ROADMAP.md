@@ -45,6 +45,14 @@
 - **On macOS `trustSystem()` imports the trust settings' roots** (`ktls_config_trust_macos`). It read `/etc/ssl/cert.pem`, which
   is OpenBSD's file of 2021. AGENTS.tls.md has the rules it follows.
 - **A file that cannot be read is named**, by its kind and its path. The code did not change.
+- **Every local leg passed on `a86905d`**, whose code is what is to be published:
+  - `tools/unit.sh`, on both systems, and the parts of `tools/keychain.sh` that change nothing;
+  - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1374 on macOS);
+  - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both, with no answer moved;
+  - the fuzz seeds and smoke run. On Linux the C changed only in the code for an unreadable file, so there was no long run;
+  - on macOS, 24 public sites verified under `trustSystem()`, example.com among them, and badssl.com's self-signed, untrusted
+    and expired ones were refused. On Linux example.com verified.
+- **Not run yet: a root in the real Keychain.** `tools/keychain.sh --change-trust` is a step of CI's macOS job.
 
 **0.2.1** (2026-12-27, tag `v0.2.1`, `c1fd4f4`) is T13's first step, with S-1, S-2, S-21 and S-22. It is a patch release: no answer the API gives changes.
 - **An idle session holds none of this package's staging.** It takes 39 KB on Linux, from 89, or from 122 once it had carried
