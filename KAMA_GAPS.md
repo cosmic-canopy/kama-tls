@@ -108,8 +108,20 @@ when this is fixed.
 
 ## FIXED — kept for the record
 
-All three were filed against 0.9.486 and verified fixed on 0.9.519 with the repro as filed. Each workaround is
+KTLS-1 to KTLS-3 were filed against 0.9.486 and verified fixed on 0.9.519 with the repro as filed. Each workaround is
 gone from this package.
+
+### KTLS-6 · HIGH · Two builds into one directory at once built each other's programs — FIXED in 0.9.1243
+
+Hit on 2026-12-28 on 0.9.1073, this package's floor, and fixed by then: kama `49963b7a` gives each build's generated C a directory
+of its own. The repro is two projects of the same name, `a` and `b`, that print their letter:
+
+```sh
+kama build a/kama.json --debug -o out/a & kama build b/kama.json --debug -o out/b & wait
+```
+
+Every build exits 0. On 0.9.1073, 10 of 20 programs printed the other one's letter, and on 0.9.1386 none did (macOS arm64). While the
+floor is below 0.9.1243, builds that run at once need an output directory each. Nothing in this repository runs two at once.
 
 ### KTLS-1 · MED · A file-private `comptime` constant used by a generic type was missing from the C when another package instantiated it — FIXED in 0.9.488
 

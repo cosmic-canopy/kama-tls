@@ -5,9 +5,12 @@
 1. **0.2.3 is published.** Every CI job passed on its code: on `05d12ce` four of the five, and the macOS one, with the real
    Keychain, on `792ad6b`, which differs only in what the package leaves out (on `05d12ce` GitHub gave it no runner). The gate
    passed on kama 0.9.1331's release and on 0.9.1073. Its CHANGELOG heading is dated, and the tag is on the published commit.
-2. **What `tools/tlsfuzzer.sh` found besides**, to be decided one by one. S-29 (Medium: a handshake message over about 16 KB) needs
-   a patch to Mbed TLS, like T2 and S-24. S-31, S-32 and S-23 could be fixed in ktls. Upstream knows S-24, S-29 and S-30, and has
-   a pull request for S-24 alone. S-28, S-33, S-34 and S-16 are still to be reported there.
+2. **Planning S-29** (Medium: a handshake message over about 16 KB fails, in both directions). "Planning S-29", below, has what is
+   known and what is to be decided.
+   - The rest of what `tools/tlsfuzzer.sh` found is decided one by one. S-24 needs a patch to Mbed TLS too, like T2. S-31, S-32
+     and S-23 could be fixed in ktls.
+   - Upstream knows S-24, S-29 and S-30. It has a pull request for S-24, and one for S-29's receiving half. S-28, S-33, S-34 and
+     S-16 are still to be reported there.
 3. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
 4. **The audit's areas A to K.** The tools of TRIAGE section 5.3 that are still to build are BoGo, TLS-Anvil,
    testssl.sh and the interop matrix.
@@ -21,6 +24,39 @@ found S-27 to S-35. What it does not cover:
 - timing. `test-tls13-minerva.py` measures ECDSA signatures and needs more software, so it is left for area E;
 - ML-KEM, until T4, and record size limits (RFC 8449), which ktls does not offer;
 - a ktls client. tlsfuzzer tests servers only. BoGo and TLS-Anvil test both.
+
+**Planning S-29.** SECURITY_AUDIT.md S-29 has the evidence. Nothing is decided yet.
+- **What the trial of upstream's pull request #10714 showed** (2026-12-28, macOS arm64, a limit of 102,400 bytes, a ktls client that
+  verifies nothing). Not tried: the tests, the sanitizers, fuzzing, memory, and a server that receives a large chain.
+
+  | Server | 4.1.2 | with #10714 |
+  |---|---|---|
+  | OpenSSL 3.6.4 `s_server`, a certificate of 17,155 bytes, TLS 1.2 and 1.3 | fails | connects |
+  | `1000-sans.badssl.com`, a Certificate message of 29,770 bytes | fails | connects |
+  | `10000-sans.badssl.com` | fails | fails, presumably over the limit |
+  | `sha256.badssl.com`, an ordinary one | connects | connects |
+- **To reproduce it:** make a self-signed P-256 certificate for `localhost` with 700 more names like `host-00000.example.org` (17,155
+  bytes), and one with 400 (9,956 bytes). Give each to `openssl s_server` for a ktls client, and to a ktls server for `s_client`, once
+  with `-tls1_2` and once with `-tls1_3`.
+- **To decide about receiving:**
+  1. When memory is taken. #10714 takes the whole limit, and a record's buffer besides, as soon as a message's header names more than
+     16 KB. By reading it, nine bytes from an unauthenticated client make a server hold about 116 KB. Growing with the bytes that
+     arrive avoids that.
+  2. When it is given back. #10714 keeps the large buffer until the connection ends. That undoes T13 for such a connection.
+  3. The limit: how much, whether a server's differs from a client's, whether a caller may set it, and whether it holds
+     after the handshake too. OpenSSL's default is 100 KB. Mbed TLS's TLS 1.3 parser refuses a certificate list of 64 KB or more
+     (`ssl_tls13_generic.c:490` and `:536`), so a higher limit needs a change there.
+  4. What a message over the limit says, to the caller and to the peer. Today it is "invalid input data" and no alert (S-32).
+  5. Whether a first record that ends within the message's four-byte header is taken. #10714 still refuses it.
+- **To decide about sending:** a patch of our own that cuts a message over records, and whether it ships with the receiving half.
+  Until then, whether a setter refuses a chain that is too large to send. Today it fails at every handshake instead.
+- **To decide about carrying patches**, which T2, S-24 and T3's second step need as well (TRIAGE T2). `tools/vendor-mbedtls.sh` cannot
+  apply one yet. Its `VENDORED` text and AGENTS.tls.md both say that the sources are byte-identical to the release, and that has to
+  change with it. Then: how a patch is named and reviewed, what happens to it at a new release, and what is offered upstream.
+- **What tests it:** the `S-29` lines of `tools/tlsfuzzer/expected.txt`, which go when it is fixed. New: chains just under and just
+  over each limit, in both roles and both versions; fuzz seeds with a message over 16 KB; the memory of a connection during and
+  after such a handshake.
+- **To assess with it:** upstream #10708, a handshake message that spans a key change, since it is the same code.
 
 **0.2.3** (2026-12-28, tag `v0.2.3`) is S-27: a client that sends TLS 1.3 early data keeps its connection. The maintainer chose
 the fix on 2026-12-28. Mbed TLS's early-data code is built in and stays off, so a server skips what a client sends of it, and

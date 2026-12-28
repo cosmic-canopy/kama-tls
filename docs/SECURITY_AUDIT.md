@@ -601,12 +601,23 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
     `mbedtls_ssl_fetch_input` in `ssl_msg.c`). `MBEDTLS_SSL_IN_CONTENT_LEN` cannot be raised over 16,384 (`ssl_misc.h:361`).
   - A message whose first record ends within its four-byte header is refused too, on purpose ("To simplify the code"). RFC 8446
     allows that cut.
+  - **ktls cannot send one either.** A ktls server with that certificate of 17,155 bytes fails every handshake with OpenSSL 3.6.4's
+    `s_client`, under TLS 1.2 and 1.3: "a buffer is too small". With the one of 9,956 bytes both work. The setter takes the large
+    one without a word. Mbed TLS writes each message into the output buffer of one record (`ssl_msg.c:2454`, `ssl_tls.c:6827`)
+    and never cuts it. A client with a certificate chain that large was not tried.
 - **Reach:** interop, in both roles. A client cannot reach a server whose certificate has many names, or whose chain is long. A
-  server refuses a client whose chain is that long. ML-DSA certificates would bring this to ordinary servers: an
-  ML-DSA-65 key and signature take 5,261 bytes, so a chain of three is there.
-- **Fix:** to decide. It needs a change to Mbed TLS, so a patch beside T2's. Upstream has it as
-  [#10906](https://github.com/Mbed-TLS/mbedtls/issues/10906), with no pull request (2026-12-28). A larger message needs a limit
-  of its own, or a peer decides how much memory a handshake takes. OpenSSL's default for a certificate chain is 100 KB.
+  server refuses a client whose chain is that long, and cannot serve at all with such a chain of its own. ML-DSA certificates
+  would bring this to ordinary servers: an ML-DSA-65 key and signature take 5,261 bytes, so a chain of three is there.
+- **Fix:** to decide. ROADMAP.md, "Planning S-29", has the questions. It needs a change to Mbed TLS, so a patch beside T2's.
+  Upstream has two issues open (2026-12-28):
+  - Receiving is [#10906](https://github.com/Mbed-TLS/mbedtls/issues/10906). Pull request
+    [#10714](https://github.com/Mbed-TLS/mbedtls/pull/10714), of 2026-04-24, adds it behind a build option, with a limit that the
+    caller sets. No one has reviewed it. Its library part applies to 4.1.2 as it is, and in a trial a ktls client then connected to
+    the `s_server` above and to `1000-sans.badssl.com`.
+  - Sending is [#10863](https://github.com/Mbed-TLS/mbedtls/issues/10863), with no pull request found.
+
+  A larger message needs a limit of its own, or a peer decides how much memory a handshake takes. OpenSSL's default for a
+  certificate chain is 100 KB.
 - **State:** open.
 
 #### S-30 · Low · C · An RSA-PSS signature is taken with a salt of any length
