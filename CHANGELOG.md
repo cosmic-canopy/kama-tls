@@ -4,6 +4,37 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [SemVer](https://semver.org/). In 0.x, a minor bump may break.
 
+## [0.2.1]
+
+Needs **kama ≥ 0.9.1073**, as 0.2.0 does. The API is the same, and so is what is negotiated and what verifies.
+
+### Changed
+- **An idle connection takes less than half the memory** (T13). A `TlsStream` now has memory for bytes in transit only while
+  they move, and the transport reads into it and writes from it directly. Measured per session, over 1,000 connections:
+
+  | | 0.2.0 | 0.2.1 |
+  |---|---|---|
+  | Linux, after the handshake | 89 KB | 39 KB |
+  | Linux, after 16 KiB each way | 122 KB | 39 KB |
+  | macOS, after the handshake | 100 KB | 47 KB |
+  | macOS, after 16 KiB each way | 133 KB | 47 KB |
+
+  - A connection whose `read` is blocked in the transport takes 17 KB more while it waits.
+  - Transfers are as fast as before, or a few percent faster. A round trip of 64 bytes over loopback TCP takes about 2%
+    more CPU.
+- **If you wrote your own transport** (a `ReliableStream`): one `write` may now be given more than 17,408 bytes, a whole
+  handshake flight for example. It may still take part of them. The view that `read` fills is not zeroed any more, so it
+  may hold old bytes from the heap.
+- `close()` now says how to be sure that a last write arrives over TLS 1.3: read until 0 before dropping the stream (S-22).
+
+### Fixed
+- **A transport that reports more bytes than it had room for is refused** (S-21). `TlsStream` believed it, and read past the
+  end of its buffer. The read now fails with an `Other` error, and `tlsError()` has code -5. No transport in std does this.
+- **Key-log lines are wiped wherever they were held** (S-1). When many collected before `takeKeyLog()`, copies of the earlier
+  ones stayed in freed memory.
+- The size of a connection's buffers is checked against overflow (S-2). Only a 32-bit system could reach it, with about
+  2 GiB waiting in one connection.
+
 ## [0.2.0] — 2026-12-27
 
 Needs **kama ≥ 0.9.1073**, and so do its tests.

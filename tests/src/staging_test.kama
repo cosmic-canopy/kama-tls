@@ -283,6 +283,11 @@ fn int32 endCases(TlsVersion version, const ref string v) {
     f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client that closed");
     f = f + check(ok: readSome(t: ref p.s(), max: 64, at: 0) == 0, what: "staging: ${v}: the server reads the end");
     f = f + holds(t: ref p.s(), want: 0, v: v, what: "a server whose peer closed");
+    f = f + check(ok: isFull(n: readSome(t: ref p.c(), max: LARGE, at: 0)), what: "staging: ${v}: a client that closed still reads what was sent");
+    Result<Unit, TlsError> back = p.s().close();
+    bool sentBack = match (give back) { case Ok(value: u): true; case Err(error: e): false; };
+    f = f + check(ok: sentBack && readSome(t: ref p.c(), max: 64, at: 0) == 0, what: "staging: ${v}: and then the server's end");
+    f = f + holds(t: ref p.c(), want: 0, v: v, what: "a client that read to the end");
     return f;
 }
 

@@ -37,7 +37,8 @@ maintainer's word.
   `MBEDTLS_USER_CONFIG_FILE` / `TF_PSA_CRYPTO_USER_CONFIG_FILE` to `csrc/ktls_mbedtls_user_config.h` and
   `csrc/ktls_crypto_user_config.h`. That works because kama 0.9.473 passes each flag as one argument. Each
   `#undef`/`#define` there carries its reason, and a change to the configuration is a change to those
-  two files. Threading is on for every target (isolates are OS threads: pthreads, and winpthreads on Windows);
+  two files. Threading is on for every target: isolates are OS threads, and the locks are pthread mutexes (winpthreads' on
+  Windows, where kama starts an isolate with `_beginthreadex`);
   DTLS, renegotiation, socket I/O, persistent key storage and pure-PSK TLS 1.3 resumption (psk_ke) are off.
 - **The C this package writes is glue only** (`csrc/ktls.c`):
   - a once-guard over `psa_crypto_init`;
@@ -127,6 +128,24 @@ maintainer's word.
   - `ktls_session_new`, for its checks and the freeze.
 
   A frozen configuration never changes, so a session and its callbacks read it without the lock.
+- **A session at rest holds no buffers.** The transport reads into the engine's `in` and writes from its `out`, and each has
+  a block only while it holds bytes (`ktls_buffer_settle`). So nothing decides when a session is idle, and nothing should:
+  a new buffer follows the same rule, or it is memory every idle connection pays for.
+  - `Incoming` and `Outgoing` in `src/stream.kama` are how the transport gets a view of C memory: a type that implements
+    `ViewableMut` or `Viewable` may make a view of what it holds. The view lasts one call.
+  - What a transport says it read is checked against its room (`ktls_in_added`, S-21).
+  - A drained block is freed unwiped, since its bytes cross the wire. The key log's blocks hold secrets, so they are wiped,
+    and so is every block a buffer grows out of. A buffer for anything secret uses `ktls_buffer_free`.
+  - `staging_test` holds all of this to 0, and asks the C session through the `friend` grant in `TlsStream`. A grant to a
+    module that a program does not have is inert, so there is no public API for it.
+- **`tools/unit.sh` tests `ktls.c`'s static code**, under AddressSanitizer and UndefinedBehaviorSanitizer:
+  `tools/unit/buffer_test.c` includes `csrc/ktls.c`, and replaces its allocator to see what a block holds when it is freed.
+  Run it after a change to the buffers. CI's `limbo` job runs it.
+- **Two builds of this package compare badly for speed.** On Apple silicon the speed of Mbed TLS's AES-GCM depends on where
+  the thread's stack lies: at 2 of the 256 offsets in a 4 KiB page it ran 2 to 3 times slower (2026-12-27, Linux in a VM).
+  An isolate's stack starts at the same offset on every run, so one build can be slow every time and the next one never. So
+  compare two designs in one binary, behind a runtime switch, or shift each thread's stack by a random multiple of 16 bytes
+  per run and compare medians.
 - **`tools/sanitize.sh` runs the tests under a sanitizer.** It needs kama ≥ 0.9.610, for build flags in a `select`
   value, so it writes its own manifest and is not part of the gate.
   - `thread` is ThreadSanitizer. Run it after a change to anything isolates share.

@@ -9,9 +9,9 @@
 #undef MBEDTLS_PSA_CRYPTO_STORAGE_C
 #undef MBEDTLS_PSA_ITS_FILE_C
 
-/* Isolates are OS threads, and the PSA core holds process-wide state (the key slots, the DRBG). kama's isolates
-   are pthreads on every target, Windows included, where mingw-w64 and zig link winpthreads statically, so Mbed
-   TLS's mutexes are pthread mutexes everywhere. */
+/* Isolates are OS threads, and the PSA core holds process-wide state (the key slots, the DRBG). Mbed TLS's mutexes are
+   pthread mutexes on every target: mingw-w64 and zig link winpthreads statically, and its mutexes work from any thread,
+   so it does not matter that kama starts an isolate with _beginthreadex on Windows. */
 #define MBEDTLS_THREADING_C
 #define MBEDTLS_THREADING_PTHREAD
 

@@ -31,17 +31,17 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 
 | Area | State | Notes |
 |---|---|---|
-| A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. The fuzz runs reach 140 of `ktls.c`'s 142 functions, and found S-14 (fixed) and S-12 (upstream's). Read so far: `ktls_buffer_append` (S-2). |
+| A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. The fuzz runs reach 140 of `ktls.c`'s 142 functions, and found S-14 (fixed) and S-12 (upstream's). Read so far: the buffers (S-2, S-21, both fixed). |
 | B. Certificate verification | in progress | `tools/limbo.sh` built and run: T3 and T11 confirmed, S-5, S-7 to S-11. Next: ktls's own rules beside it (TRIAGE §5.2 B). |
 | C. The protocol | not started | T1, T14, S-15, S-17, S-19 and S-20 (fixed), T2, S-16. Upstream #10890 and #10708 are to check. |
 | D. Resumption | in progress | `shared_tickets_test`. Upstream #10916 is to check against `TlsSession`. |
-| E. Secrets | in progress | S-1. The wiping design for what crosses into kama (T7). |
+| E. Secrets | in progress | S-1 (fixed). The wiping design for what crosses into kama (T7). |
 | F. Concurrency | in progress | `sanitize.sh thread` is clean, with a known blind spot (S-3). |
-| G. The kama ↔ C seam | not started | T8: shrink the trusted region. |
+| G. The kama ↔ C seam | not started | T8: shrink the trusted region. S-21 (fixed). |
 | H. Configuration and build | not started | T6 (KTLS-4). |
 | I. Supply chain | not started | T10. The patch mechanism for T2 and T3. A daily job watches for a new Mbed TLS (S-15). |
 | J. Platform specifics | not started | |
-| K. The API and its docs | not started | T8's footguns, T9. S-6, S-13 and S-18 (fixed). |
+| K. The API and its docs | not started | T8's footguns, T9. S-6, S-13 and S-18 (fixed), S-22 (documented). |
 
 ## Findings
 
@@ -61,7 +61,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 | T7 | Low | E | What crosses into kama is not wiped: exporter values, key-log strings, plaintext. | Document now; area E designs the wiping, for the maintainer's review. | decided |
 | T9 | Low | K | There is no `SECURITY.md`. | Write it (TRIAGE §6.4). | open |
 | T10 | Low | I | CI pins `actions/checkout` by tag, and fetches `install.sh` unpinned. The `limbo` job (2026-10-26) pins its checkout by commit from the start; the `test` job is still to do. | Pin both (TRIAGE §6.4). | open |
-| T13 | Low | A | An idle session holds about 97 KB, and about 130 KB after a full record each way, so many idle connections cost a server more memory than they need to. | Release this package's staging when idle, with S-1 and S-2, before 1.0. Mbed TLS's buffers go upstream first. | decided |
+| T13 | Low | A | An idle session holds about 97 KB, and about 130 KB after a full record each way, so many idle connections cost a server more memory than they need to. | Release this package's staging when idle, with S-1 and S-2, before 1.0. Mbed TLS's buffers go upstream first. | the first step is in 0.2.1: 39 KB on Linux and 47 KB on macOS, after a full record too. Mbed TLS's 33 KB is still to come. |
 | T4 | Info | C | No post-quantum key exchange. | Upstream, with a deadline. | decided |
 | T5 | Info | — | No OCSP stapling, certificate compression, ECH, EdDSA certificates or post-handshake auth. | Known differences. | decided |
 | T14 | Info | C | ChaCha20 is offered first even where AES runs in hardware. | T1's list takes its order from the CPU. A server follows its client's order under TLS 1.2 too. | fixed in 0.2.0 |
@@ -102,11 +102,14 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - `ktls_buffer_free` wipes only the final block.
   - The key-log buffer (`ktls_session.keylog`) holds traffic secrets as hex.
 - **Reach:** the first block is 16 KiB, and a session writes about 1 KiB of key-log lines. So a growth needs a caller
-  that turned on `logKeys()` and does not take the lines for a long time. Read on 2026-10-25, not run.
-- **Fix:** grow by allocating, copying and wiping the old block. Every `ktls_buffer` would grow that way, so a future
-  secret-holding buffer inherits it. Folded into area E's design.
-- **Regression test:** none can observe freed memory directly. It would be a review item.
-- **State:** open.
+  that turned on `logKeys()` and does not take the lines for a long time. Read on 2026-10-25, and run on 2026-12-27: the
+  unit test below failed on the old code.
+- **Fix:** grow by allocating, copying and wiping the old block. Every `ktls_buffer` grows that way. The key log's block is
+  also freed once its lines are taken. Since T13, a drained `in` or `out` block is freed unwiped, because its bytes cross
+  the wire.
+- **Regression test:** `tools/unit/buffer_test.c` (`growth_wipes`, `keylog_leaves_nothing`). It replaces `ktls.c`'s
+  allocator, so it sees what a block holds as it is freed.
+- **State:** fixed in 0.2.1.
 
 #### S-2 · Low · A · `ktls_buffer_append` does not check its size arithmetic
 
@@ -114,12 +117,12 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   8), `cap` doubling past 2^31 wraps to 0, and the loop then never ends.
 - **Reach:** it needs about 2 GiB buffered in one session, so ciphertext the engine has not consumed, or key-log lines
   never taken. On wasm32 the 2 GiB block before it is likely to fail to allocate first, since the whole heap is at
-  most 4 GiB, but that has not been shown. Read on 2026-10-25, not run.
-- **Fix:** check `len > SIZE_MAX - b->end`, and stop doubling before it overflows. Return -1 as for an allocation
-  failure.
-- **Regression test:** a C unit case in `tests/csrc/` calling the buffer code with lengths near `SIZE_MAX`, if the
-  function is exposed for testing; otherwise review.
-- **State:** open.
+  most 4 GiB, but that has not been shown. Read on 2026-10-25, and run on 2026-12-27 with sizes near `SIZE_MAX`: the loop
+  did not end, and the sum wrapped.
+- **Fix:** `ktls_buffer_reserve` checks the sum, and has no loop: a block becomes twice as large, or as large as it has to be.
+  It answers -1 as for an allocation failure.
+- **Regression test:** `tools/unit/buffer_test.c` (`total_overflows`, `doubling_overflows`).
+- **State:** fixed in 0.2.1.
 
 #### S-3 · Info · F · ThreadSanitizer cannot see the ticket context's lock
 
@@ -463,6 +466,20 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   `Other` error, and `tlsError()` has code -5.
 - **Regression test:** `staging_test`'s `boastCases`, and `tools/unit/buffer_test.c`.
 - **State:** fixed in 0.2.1.
+
+#### S-22 · Info · K · A client that writes, closes and drops its stream can lose the end of what it sent
+
+- **Evidence:** 2026-12-27, by hand against OpenSSL 3.6.4's `s_server`, TLS 1.3 over loopback on macOS. A ktls client that
+  wrote 64 MiB, called `close()` and exited left `s_server` short in some runs, by 9 KB to 342 KB: 4 of 9 on 0.2.0, and 3 of
+  10 on 0.2.1. Under TLS 1.2 every byte arrived, in 6 of 6.
+  - A TLS 1.3 server sends session tickets after the handshake, and such a client never reads them. A socket that is closed
+    with bytes unread resets the connection, and the peer loses what it had not read yet.
+- **Reach:** the peer sees an error or a missing close_notify, so it can tell. The client is told nothing. Every TLS stack over
+  TCP has this.
+- **Fix:** `close()` says to read until 0 before dropping the stream. That delivered every byte in 9 runs of 9.
+- **Regression test:** `staging_test`'s `endCases` reads after `close()`, first what the peer had sent, then its end. The reset
+  is TCP's, and depends on timing.
+- **State:** documented in 0.2.1.
 
 ### Upstream issues to assess
 

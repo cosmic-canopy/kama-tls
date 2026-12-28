@@ -313,13 +313,17 @@ void fuzz_feed(ktls_session *s, const uint8_t *data, size_t n)
     if (ktls_in_added(s, n) != 0) abort();
 }
 
-/* A piece at a time, as over a transport that takes only part of what it is given. */
+/* A piece at a time, as over a transport that takes only part of what it is given. Every pending byte is read, as a
+   transport may, so AddressSanitizer sees one that is not the session's. */
 static void fuzz_drain(fuzz_side *f, fuzz_sink sink, void *ctx)
 {
+    static volatile uint8_t seen;
     size_t n;
     while ((n = ktls_out_pending(f->s)) > 0) {
+        const uint8_t *out = ktls_out_data(f->s);
+        for (size_t i = 0; i < n; i++) seen ^= out[i];
         if (n > 1024) n = 1024;
-        if (sink != NULL) sink(ctx, ktls_out_data(f->s), n);
+        if (sink != NULL) sink(ctx, out, n);
         ktls_out_consume(f->s, n);
         f->progress = 1;
     }

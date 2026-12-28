@@ -257,21 +257,38 @@ From the ROADMAP's "On the Mac, next":
   - So 10,000 idle connections cost a server 1.0 to 1.3 GB, and 0.5 to 0.8 GB of that is this package's own staging.
   - `in` and `out` start at 16 KiB, and a full record with its header and tag is larger. So the first one doubles the
     buffer, which then stays at 32 KiB until the session is freed.
-  - **Step 1, this package's staging.** It leaves about 47 KB over a non-blocking transport, and about 64 KB over a
-    blocking one. The blocking figure is from reading the code on 2026-12-27, not from a measurement.
-    - Start each buffer at one whole record (`CHUNK`), so a full record does not double it.
-    - Free both when a read finds nothing and is about to wait. Freeing on every drain would allocate once per record in
-      a bulk transfer.
-      - `KTLS_WANT_READ` alone does not mean idle. Mbed TLS takes part of a record and asks for the rest, so a bulk
-        transfer answers it about once per read of the transport.
-      - Its `in_left` is 0 between records, which tells the two apart.
-    - Hold `scratch` only while bytes are moving.
-      - Over a non-blocking transport it can go once the transport answers `WouldBlock`.
-      - Over a blocking one an idle session waits inside `inner.read(into:)`, which needs the buffer. So `scratch` stays,
-        and `in` and `out` are what can go.
-      - Reading straight into `in` would save a copy, but only a kama container can make a `View` (std's constructors
-        are private, 0.9.1073), so the transport cannot fill C's memory.
-    - S-1 and S-2 change the same function (`ktls_buffer_append`), so the three are one piece of work.
+  - **Step 1, this package's staging. Done in 0.2.1**, 2026-12-27. A session at rest holds none of it. Live heap per session,
+    over 1,000 TLS 1.3 pairs with a P-256 certificate, client and server averaged, release builds on kama 0.9.1073:
+
+    | Bytes per idle session | 0.2.0 | 0.2.1 |
+    |---|---|---|
+    | Linux aarch64, after the handshake | 89,412 | 39,185 |
+    | Linux aarch64, after one 16 KiB record each way | 122,193 | 39,185 |
+    | macOS arm64, after the handshake | 100,152 | 46,904 |
+    | macOS arm64, after one 16 KiB record each way | 132,920 | 46,904 |
+
+    - A read that blocks in the transport has one buffer of 17,408 bytes more, which `staging_test` checks. The plan's
+      estimate for a blocked session was 64 KB; it is about 57 KB on Linux.
+    - **How.** The transport reads into the engine's `in` and writes from its `out`, and each has a block only while it
+      holds bytes. The plan was to keep `scratch`, and to free the buffers at certain moments: before a wait, after a
+      message, on `WouldBlock`.
+      - It said that only a kama container can make a `View`, so the transport could not fill C's memory. That was wrong: a
+        package's own type can make one, by implementing `ViewableMut`.
+      - The rules were built first and measured. They cost up to 8% in bulk and over half on round trips in memory, because
+        they cleared and wiped each block. Reading in place needs neither, and has no rule for when a session is idle.
+    - **Speed**, 0.2.0 against 0.2.1, release builds: median CPU time of 16 pairs of runs on Linux aarch64, in a VM on Apple
+      silicon, with each thread's stack shifted at random (AGENTS.tls.md says why).
+
+      | Pattern | Loopback TCP | In memory |
+      |---|---|---|
+      | Bulk, 64 KiB writes | −3.4% | −6.2% |
+      | 16 KiB writes | −6.1% | −5.2% |
+      | 8 KiB writes | +0.3% | −2.7% |
+      | One full record, then a flush | −1.6% | −7.9% |
+      | Round trips of 64 bytes | +2.6%, on one CPU | +1.8% |
+
+      On macOS the best of 12 runs is within 5% either way, except the round trips in memory: 5 to 10% slower, 0.2 to 0.3 µs
+      each. That is the price of an allocation for each message, and only a transport with no system call shows it.
   - **Step 2, Mbed TLS's record buffers**, most of what is left. OpenSSL's `SSL_MODE_RELEASE_BUFFERS` is the precedent.
     - `MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH` does not do it: it shrinks them only to a negotiated maximum fragment length.
     - So it takes a change upstream, or a carried patch like T2's.
@@ -279,7 +296,8 @@ From the ROADMAP's "On the Mac, next":
     frees TLS 1.2's at the end of the handshake. Area E should check which secrets it keeps.
   - **Decided (the maintainer, 2026-12-26):** step 1 is required for 1.0, and comes before the P1 list. Step 2 goes upstream
     first. Whether to carry a patch for it is decided again once T2's patch shows what carrying one costs.
-  - **Test:** the staging an idle session holds, after a handshake and after a full record, against a fixed ceiling.
+  - **Test:** `staging_test`, which holds an idle session's staging to 0 after a handshake, a message, a full record, a
+    `WouldBlock` inside a record and a transfer, under TLS 1.2 and 1.3.
 - **T14. ChaCha20 is offered first, even where AES runs in hardware.** The order is Mbed TLS's
   (`ciphersuite_preference`), and a server that follows its client's order takes ChaCha20, as `s_server` does.
   - Measured 2026-12-26 on Apple silicon, 256 MiB, release build:
@@ -445,6 +463,9 @@ because it judges by what an attacker gains.
 - Exposing max fragment length, and turning the record size limit on, for constrained peers.
 - PKCS#12 import, common on Windows.
 - Keys held in hardware, through PSA opaque keys or `MBEDTLS_SSL_ASYNC_PRIVATE`.
+- **A 16 KiB write is two records under TLS 1.3.** Mbed TLS counts the inner content type in its 16,384 bytes, so a record
+  carries 16,383 of a caller's, and a loop of 16 KiB writes makes a second record of 1 byte each time. RFC 8446 (5.4) allows
+  16,384 beside the type. Seen 2026-12-27 in Mbed TLS 4.1.2. It is upstream's to change; a caller can write 64 KiB at a time.
 
 **Not planned while Mbed TLS lacks them, or by decision.** Revisit each when Mbed TLS gains it:
 - ECH, OCSP stapling, certificate compression and raw public keys;
@@ -499,8 +520,8 @@ findings gate 1.0.
 
 **A. Memory safety of `csrc/ktls.c`.** Every size computation and every copy:
 - **The record buffers:**
-  - `ktls_buffer_append`: `end + len` and the `cap *= 2` loop are unchecked against overflow;
-  - `ktls_bio_recv`, `ktls_out_peek` and `ktls_out_consume`.
+  - `ktls_buffer_reserve`: its size arithmetic (S-2, fixed in 0.2.1);
+  - `ktls_bio_recv`, `ktls_in_room`, `ktls_in_added` and `ktls_out_consume`.
 - **The copy-out answers:**
   - the full-length contract of `ktls_copy_out`;
   - the kama side's grow-and-retry `bytesFrom` loops in `src/stream.kama` and `src/certificate.kama`.
@@ -637,8 +658,8 @@ upstream's, and are not a re-run of it.
 ## 6. Order of work
 
 The maintainer changed this order on 2026-12-26, and 0.2.0 from step 4 went before the rest of step 3. It was published
-on 2026-12-27, with Mbed TLS 4.1.2 (SECURITY_AUDIT.md S-15). T13's step 1 is next, as 0.2.1. After it comes the rest of
-step 3, which starts with the TCP server for tlsfuzzer.
+on 2026-12-27, with Mbed TLS 4.1.2 (SECURITY_AUDIT.md S-15). T13's step 1 followed as 0.2.1. The rest of step 3 is next,
+and starts with the TCP server for tlsfuzzer.
 
 1. **Housekeeping:** §2's items 1, 2 and 5. **Done 2026-10-25.**
 2. **The maintainer's decisions** in §7, before code that depends on them. **Done 2026-10-25.**
