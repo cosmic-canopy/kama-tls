@@ -1,9 +1,10 @@
 # Roadmap
 
-**Start here (2026-12-28).** 0.2.2 is the published version (2026-12-28, tag `v0.2.2`). The order of what comes next:
+**Start here (2026-12-28).** 0.2.3 is the published version (2026-12-28, tag `v0.2.3`). The order of what comes next:
 
-1. **0.2.3's publication.** It is S-27, below. CI has to pass first. On `792ad6b` four of the five jobs did, the macOS one with the real
-   Keychain among them. The new `tlsfuzzer` job failed over a Python package on CI's machine (SECURITY_AUDIT.md, the tool's row).
+1. **0.2.3 is published.** Every CI job passed on its code: on `05d12ce` four of the five, and the macOS one, with the real
+   Keychain, on `792ad6b`, which differs only in what the package leaves out (on `05d12ce` GitHub gave it no runner). The gate
+   passed on kama 0.9.1331's release and on 0.9.1073. Its CHANGELOG heading is dated, and the tag is on the published commit.
 2. **What `tools/tlsfuzzer.sh` found besides**, to be decided one by one. S-29 (Medium: a handshake message over about 16 KB) needs
    a patch to Mbed TLS, like T2 and S-24. S-31, S-32 and S-23 could be fixed in ktls. Upstream knows S-24, S-29 and S-30, and has
    a pull request for S-24 alone. S-28, S-33, S-34 and S-16 are still to be reported there.
@@ -21,9 +22,10 @@ found S-27 to S-35. What it does not cover:
 - ML-KEM, until T4, and record size limits (RFC 8449), which ktls does not offer;
 - a ktls client. tlsfuzzer tests servers only. BoGo and TLS-Anvil test both.
 
-**0.2.3** is S-27: a client that sends TLS 1.3 early data keeps its connection. The maintainer chose the fix on 2026-12-28. Mbed
-TLS's early-data code is built in and stays off, so a server skips what a client sends of it, and never reads it.
-- **Every local leg passed on `f876641`**, whose code is what is to be published:
+**0.2.3** (2026-12-28, tag `v0.2.3`) is S-27: a client that sends TLS 1.3 early data keeps its connection. The maintainer chose
+the fix on 2026-12-28. Mbed TLS's early-data code is built in and stays off, so a server skips what a client sends of it, and
+never reads it.
+- **Every local leg passed on `f876641`**, whose code is what was published:
   - `tools/unit.sh`, on both systems;
   - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1380 and 0.9.1379);
   - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both, with no answer moved;
