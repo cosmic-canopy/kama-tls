@@ -1,12 +1,12 @@
 # Roadmap
 
-**Start here (2026-12-28).** 0.2.1 is the published version (2026-12-27, tag `v0.2.1`). The order of what comes next:
+**Start here (2026-12-28).** 0.2.2 is the published version (2026-12-28, tag `v0.2.2`). The order of what comes next:
 
 1. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
    run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
    the newest (`tools/vendor-mbedtls.sh --check`).
-2. **0.2.2's publication.** It is S-25 and S-26, below. CI has to pass first: its macOS job is the only place where a root in the
-   real Keychain is tested. Once it is published, the CHANGELOG's heading gets its date, unless the publishing session did it.
+2. **0.2.2 is published**, after CI passed on `f1d6fa0`, its macOS job with the real Keychain among it, and the gate passed on
+   kama 0.9.1331's release and on 0.9.1073. Its CHANGELOG heading is dated, and the tag is on the published commit.
 3. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
 4. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
 5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.

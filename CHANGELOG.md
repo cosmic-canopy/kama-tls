@@ -4,7 +4,7 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [SemVer](https://semver.org/). In 0.x, a minor bump may break.
 
-## [0.2.2]
+## [0.2.2] — 2026-12-28
 
 Needs **kama ≥ 0.9.1073**, as 0.2.1 does. The API is the same. On macOS, what `trustSystem()` trusts is not.
 
