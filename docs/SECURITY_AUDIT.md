@@ -24,7 +24,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | `tools/unit.sh` (C unit tests of `ktls.c`'s static code) | built 2026-12-27 | Nine cases over the buffers, under ASan and UBSan, with `ktls.c`'s allocator replaced. On 0.2.0's code the first seven had five failures, which are S-1 and S-2. 2026-12-27, on 0.2.1: clean on macOS arm64 and on Linux aarch64 in `kama-dev`. CI's `limbo` job runs it. |
 | `tools/fuzz.sh` (libFuzzer on `ktls.h`'s buffer API) | built 2026-10-26 | Four targets (`fuzz_server`, `fuzz_client`, `fuzz_cert`, `fuzz_load`), with ASan, UBSan and LSan, and PSA's key-slot count checked after each input. Every stream seed replays to the end of its handshake under the harness's deterministic RNG and clock. Shown to catch a one-byte overrun in `ktls_copy_out` (on the first corpus input) and a leaked buffer on a CRL error path (LSan, within two minutes). 2026-10-26, kama-dev (clang 18, Linux aarch64), fork mode. The first runs stopped at once on S-12. The runs after it:<br>- `fuzz_server`, 1 h on 3 processes: 1.21 M inputs;<br>- `fuzz_client`, 1 h on 3 (2.32 M), then 20 min on 4 with the IP-over-TLS-1.2 variants (1.51 M);<br>- `fuzz_load`, 30 min on 3: 74.7 M;<br>- `fuzz_cert`, which stopped after 8 s on S-14 and then ran 30 min on 6 (91.8 M) and 10 min on 2 (9.7 M).<br>No other crash, leak, key-slot leak, timeout or OOM. libFuzzer's fork driver leaked in its own process at exit twice; that is suppressed in `tools/fuzz/lsan.supp`, and a planted leak is still caught in fork mode.<br>`fuzz.sh coverage` over the corpus and the runs' finds: 97.8% of `csrc/ktls.c`'s 803 lines, and 117 of 119 functions. The lines not reached:<br>- `ktls_version` and `ktls_strlen`;<br>- two allocation and I/O failures;<br>- the early-data key-log labels (0-RTT is off);<br>- the SHA-512 end-point branch;<br>- a write retried after a ticket;<br>- `ktls_buffer_append`'s reclaim, which needs over 16 KiB buffered. That one is S-2's, whose fix brings a C unit test.<br>2026-12-27, on 0.1.10: every stream seed replays, and `smoke` is clean.<br>2026-12-27, on 0.2.0, the first long runs on Mbed TLS 4.1.2, at `b66934e`: `fuzz_server` and `fuzz_client`, 30 min each on 3 processes (0.49 M and 1.49 M inputs), and `fuzz_cert`, 5 min on 6 (30.0 M). No crash, leak, key-slot leak, timeout or OOM. Coverage: 97.4% of `csrc/ktls.c`'s 955 lines, and 140 of 142 functions; `ktls_version` and `ktls_strlen` are the other two.<br>The same day, on 0.2.1, at `4709fdd`: every stream seed replays, `smoke` is clean, and `fuzz_server` and `fuzz_client` ran 30 min each on 3 processes (1.00 M and 1.49 M inputs). No crash, leak, key-slot leak, timeout or OOM. The harness then began to read every byte of a session's output, and ran 3 min more of each. Coverage: 97.8% of `csrc/ktls.c`'s 968 lines, and 144 of 146 functions, the same two missing. |
 | `tools/limbo.sh` (x509-limbo) | built 2026-10-26 | x509-limbo at `1080e565`, 9,802 testcases. 2026-10-26: no internal error and no sanitizer report, under ASan and UBSan on macOS arm64 (Apple clang 21) and under ASan, UBSan and LSan on Linux aarch64 in `kama-dev` (clang 18). The answers: 8,923 agree, 47 accept what limbo refuses, 816 refuse what it accepts, 16 skipped, none hang. Every disagreement is in `tools/limbo/expected.txt` with its finding. Shown to catch a harness that ignores the validation time, a baseline missing a line, and a stale line. The first harness for Mbed TLS (x509-limbo issue #168). 2026-12-27, on 0.1.10: the same counts on both systems, with two lines moved by Mbed TLS 4.1.2 (S-9). The same day, on 0.2.0, on both: 8,930 agree, 38 accept, 818 refuse and 16 skipped. 13 answers changed from 0.1.10:<br>- ten chains that limbo refuses are refused now: five for S-7, two for T11, `public-suffix-wildcard-san` and `v1-cert` (S-8), and `rfc5280::nc::permitted-dns-match-noncritical`;<br>- `underscore-dns` is accepted again (S-9, on purpose);<br>- two valid chains are refused: `webpki::nc::permitted-dns-match-noncritical`, because T3 fails closed, and `tc57` (S-10).<br>The same day, on 0.2.1, on both: the same counts, and no answer changed. |
-| TCP server for tlsfuzzer, testssl.sh, TLS-Anvil | not started | |
+| TCP server for tlsfuzzer, testssl.sh, TLS-Anvil | tried, not built | 2026-12-27, a throwaway kama server over TCP, on Linux aarch64: 199 runs of 164 tlsfuzzer scripts, with 2 sampled cases each, in 51 s. 26 runs passed whole. Most of the others offer only suites, groups or versions that ktls refuses, so the tool needs a baseline (ROADMAP has the plan). The server never stopped. 0.2.0 and 0.2.1 gave the same answer in 739 of the 740 cases that both ran, and the other one is S-23. It also found S-24. |
 | BoGo shim | not started | |
 | Interop matrix (OpenSSL, Go, rustls) | not started | Phases 4, 5 and 9 each checked OpenSSL once, by hand, and so did 0.2.0 and 0.2.1. |
 
@@ -34,7 +34,7 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 |---|---|---|
 | A. Memory safety of `csrc/ktls.c` | in progress | The sanitizers are clean over the test program. The fuzz runs reach 144 of `ktls.c`'s 146 functions, and found S-14 (fixed) and S-12 (upstream's). Read so far: the buffers (S-2, S-21, both fixed). |
 | B. Certificate verification | in progress | `tools/limbo.sh` built and run: T3 and T11 confirmed, S-5, S-7 to S-11. Next: ktls's own rules beside it (TRIAGE §5.2 B). |
-| C. The protocol | not started | T1, T14, S-15, S-17, S-19 and S-20 (fixed), T2, S-16. Upstream #10890 and #10708 are to check. |
+| C. The protocol | not started | T1, T14, S-15, S-17, S-19 and S-20 (fixed), T2, S-16, S-23, S-24. Upstream #10890 and #10708 are to check. |
 | D. Resumption | in progress | `shared_tickets_test`. Upstream #10916 is to check against `TlsSession`. |
 | E. Secrets | in progress | S-1 (fixed). The wiping design for what crosses into kama (T7). |
 | F. Concurrency | in progress | `sanitize.sh thread` is clean, with a known blind spot (S-3). |
@@ -481,6 +481,32 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Regression test:** `staging_test`'s `endCases` reads after `close()`, first what the peer had sent, then its end. The reset
   is TCP's, and depends on timing.
 - **State:** documented in 0.2.1.
+
+#### S-23 · Info · C · A fatal alert can be lost when the stream is dropped with input unread
+
+- **Evidence:** 2026-12-27, tlsfuzzer's `test-ssl-death-alert.py`, "SSL Death Alert with getting alert", against a kama server
+  over loopback TCP on Linux aarch64. The client goes on sending after the server has refused it. In 8 of 25 runs on 0.2.0,
+  and 7 of 25 on 0.2.1, it saw the connection end and no alert.
+  - `handshake()` sends the alert before it answers the error. The server then drops the stream, and with it the socket. As
+    in S-22, a socket closed with bytes unread resets the connection, and the peer loses what it had not read.
+- **Reach:** the peer is refused either way, and does not learn why. Nothing is accepted that should not be.
+- **Fix:** to decide. The usual one is to end the sending side, then read and discard until the peer closes or a short time
+  has passed. Only the caller has a clock and the transport, so it may be advice, as in S-22.
+- **State:** open.
+
+#### S-24 · Info · C · A TLS 1.3 server's alert after its Finished is under a key the client no longer reads with
+
+- **Evidence:** 2026-12-27, a ktls server under `verify(mode: Verify::Chain)`, and OpenSSL 3.6.4's `s_client` with a
+  certificate from another CA. Under TLS 1.3 the client reports "decryption failed or bad record mac". From OpenSSL's
+  `s_server` it gets "tlsv1 alert unknown ca", and from ktls under TLS 1.2 it gets the alert too. tlsfuzzer shows the same for a
+  client Finished with a wrong tag (`test-tls13-finished.py`, `test-tls13-symetric-ciphers.py`).
+  - RFC 8446 has a server send with its application key once it has sent its Finished (appendix A.2). Mbed TLS 4.1.2 changes that
+    key in `mbedtls_ssl_tls13_handshake_wrapup`, after the client's Finished. So an alert between the two is under the
+    handshake key.
+- **Reach:** interop. A client refused for its certificate cannot learn why, and may take it for damage on the wire. It is
+  refused either way.
+- **Fix:** upstream's. One search of its issues on 2026-12-27 found none that names it. It can be a carried patch beside T2's.
+- **State:** open.
 
 ### Upstream issues to assess
 

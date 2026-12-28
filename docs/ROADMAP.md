@@ -1,15 +1,46 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.2.1 is built and not yet published. 0.2.0 is the newest published version. The order of what
-comes next:
+**Start here (2026-12-27).** 0.2.1 is on `main` at `a0158d6`, and ready to publish. 0.2.0 is the newest published version. The
+order of what comes next:
 
-1. **Publish 0.2.1**, on the maintainer's word, once CI has passed on it. Then the CHANGELOG's heading gets its date, and this
-   section says so.
+1. **0.2.1's publication.** Check the registry. Once 0.2.1 is there, the CHANGELOG's heading gets its date, this section says so,
+   and the published commit gets the tag `v0.2.1`, unless the publishing session has done it.
 2. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
    run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
    the newest (`tools/vendor-mbedtls.sh --check`).
-3. **The audit's next tool**, the TCP server for tlsfuzzer (TRIAGE §5), and areas A to K.
-4. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+3. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
+4. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
+5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+
+**The plan for `tools/tlsfuzzer.sh`**, from a trial on 2026-12-27:
+- **The server** is a kama program in `tools/tlsfuzzer/`, with this package as a path dependency: a `TlsStream` over a
+  `TcpStream`. So it tests what a user runs.
+  - It takes one connection at a time, and each worker has its own process and port. kama refuses to `spawn` an isolate in a
+    loop, and tlsfuzzer opens one connection at a time.
+  - It answers every read that ends in a newline. A test may send a bare line where another sends a whole GET.
+  - After a failed read it drops the stream without `close()`. A close_notify after the fatal alert fails the test.
+  - A second configuration requires a client certificate, for the 20 scripts that take `-k` and `-c`. A third has an ECDSA
+    identity, which the trial did not cover.
+- **What it fetches**, pinned, into `out/`, and never tracked (tlsfuzzer is GPLv2, and tlslite-ng LGPLv2):
+  - tlsfuzzer has no releases, so its pin is a commit. `51aad6e9ae42f5b045fa9b76129fe0746631784d` was the newest. Its `scripts/`
+    are links to one stub, and the tests are in `tlsfuzzer/_apps/`.
+  - It wants `tlslite-ng==0.9.0b2`, which needs `ecdsa` (0.19.1) and `six` (1.17.0). The three wheels are pure Python, and
+    unpacked into one directory on `PYTHONPATH` they need no pip. `test-tls13-mlkem.py` also wants kyber-py, and can wait for T4.
+- **The runner** is ours. tlsfuzzer's own (`tests/scripts_retention.py`) runs one script at a time. Six workers did 199 runs in
+  51 s, with `-n 2` for two sampled cases of each script. The choice comes from Python's `random`, so a `sitecustomize.py` that
+  seeds it makes a run repeatable.
+- **The baseline** is the work. Each script takes `-e CASE` to leave a case out, and `-x CASE -X MESSAGE` to expect one failure
+  and no other. So a line can hold a reason, as in `tools/limbo/expected.txt`. In the trial:
+  - 49 scripts take `-C SUITE`. 36 of those are for TLS 1.2, and with `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` 27 of them pass
+    their first case;
+  - 61 runs offer nothing but RSA or finite-field key exchange, or CBC, and get `handshake_failure`. That is right;
+  - 32 runs send a ClientHello with no extensions at all, and get `decode_error`. Mbed TLS wants the extensions' length once TLS
+    1.3 is on. ktls would refuse such a client anyway (S-19), but by another name;
+  - 47 runs pass their first case and then differ. **Start with these.** Among them are records over the size limit, empty
+    alerts, a zero content type, two-byte ChangeCipherSpecs, KeyUpdate (T2) and key shares of the wrong length.
+- `test-bleichenbacher-*`, `test-lucky13.py` and `test-tls13-minerva.py` measure time. ktls has no RSA key exchange and no CBC,
+  so only the last one bears on it.
+- It runs in a container with no network once it has what it fetches. CI's `limbo` job is the model.
 
 **0.2.1** is T13's first step, with S-1, S-2, S-21 and S-22. It is a patch release: no answer the API gives changes.
 - **An idle session holds none of this package's staging.** It takes 39 KB on Linux, from 89, or from 122 once it had carried
@@ -27,7 +58,8 @@ comes next:
     too small to be taken, and taking key-log lines wipes them already;
   - by hand against OpenSSL 3.6.4, as client and as server, TLS 1.2 and 1.3: 64 MiB each way, compared byte for byte. That
     is how S-22 was found.
-- CI has not seen it yet: Windows x86-64 and Linux x86-64 cannot run here.
+- **CI on `a0158d6`:** Windows x86-64, Linux x86-64, the C unit tests and x509-limbo passed. The macOS arm64 job never started,
+  because GitHub had no machine for it. The same script passed on macOS arm64 here, with the same compiler (0.9.1073).
 
 **0.2.0** (2026-12-27, tag `v0.2.0`, `495235a`) closed the audit's two High findings, T3 (by failing closed) and S-7. The
 CHANGELOG says what it changes for a user.
