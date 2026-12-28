@@ -41,8 +41,8 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | G. The kama ↔ C seam | not started | T8: shrink the trusted region. S-21 (fixed). |
 | H. Configuration and build | not started | T6 (KTLS-4). |
 | I. Supply chain | not started | T10. The patch mechanism for T2 and T3. A daily job watches for a new Mbed TLS (S-15). |
-| J. Platform specifics | not started | |
-| K. The API and its docs | not started | T8's footguns, T9. S-6, S-13 and S-18 (fixed), S-22 (documented). |
+| J. Platform specifics | not started | S-25. |
+| K. The API and its docs | not started | T8's footguns, T9. S-6, S-13 and S-18 (fixed), S-22 (documented), S-26. |
 
 ## Findings
 
@@ -506,6 +506,38 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Reach:** interop. A client refused for its certificate cannot learn why, and may take it for damage on the wire. It is
   refused either way.
 - **Fix:** upstream's. One search of its issues on 2026-12-27 found none that names it. It can be a carried patch beside T2's.
+- **State:** open.
+
+#### S-25 · Medium · J · On macOS, `trustSystem()` trusts a bundle from 2021, not what the system trusts
+
+- **Evidence:** 2026-12-28, macOS 26.7.3 (25G342), on 0.2.1. Reported by a user, for example.com.
+  - `systemRoots` (`src/config.kama`) reads `/etc/ssl/cert.pem`. The file's first line is
+    `$OpenBSD: cert.pem,v 1.22.2.1 2021/09/30`. So Apple ships it and does not keep it current, and the comment there that says
+    "Apple maintains /etc/ssl/cert.pem from its own trust store" is wrong.
+  - It has 123 roots. The system's store (`SystemRootCertificates.keychain`) has 158. By public key, 61 are only in the store
+    and 26 only in the file. Some of the 61 are for code signing or mail.
+  - **It refuses what the system accepts.** example.com's chain ends at an SSL.com root from 2022, which the file lacks. A
+    `TlsStream` under `trustSystem()` answers `Certificate`, not trusted, and so does OpenSSL 3 with that file. With the store's
+    roots in `SSL_CERT_FILE` both verify it. 23 other well-known hosts verified with either.
+  - **It accepts what the system no longer does.** Of the 26, 15 have not expired. Three are TrustCor's, which browsers and
+    operating systems stopped trusting in 2022 and 2023.
+  - Nor does it have a root that a user or an administrator added to the Keychain, or know of one they turned off.
+- **Reach:** every macOS client that calls `trustSystem()`, whose promise is to trust "what the operating system trusts". A
+  site whose CA is newer than 2021 is refused. A holder of one of the 15 keys could issue for any name.
+- **Fix:** import the roots from the system's trust settings, as `ktls_config_trust_windows` does from Windows' store. A
+  prototype with `SecTrustSettingsCopyCertificates` and `SecTrustSettingsCopyTrustSettings` kept 157 roots, in 0.2 s, and
+  example.com verified with them. This Mac has no user or administrator settings, so those are untested. It needs the Security
+  and CoreFoundation frameworks linked on macOS. The system's own verifier stays phase 12's.
+  - Until then, `SSL_CERT_FILE` names a newer bundle.
+- **State:** open.
+
+#### S-26 · Info · K · Any file that cannot be read is called "the key file"
+
+- **Evidence:** 2026-12-28, on 0.2.1. `trustFile`, `revocationFile` and `identityFiles`, each given a CA, CRL or certificate path
+  that does not exist, all answer `Config` with "the key file could not be read". Reported by a user, for `trustFile`.
+  - `ktls_load_file` answers `MBEDTLS_ERR_PK_FILE_IO_ERROR` for every kind of file, and `ktls_known_text` has one text for it.
+- **Reach:** an operator looks for the wrong file. Nothing is trusted that should not be.
+- **Fix:** words that say which file it was: the CA, CRL, certificate or key file. The code can stay as it is.
 - **State:** open.
 
 ### Upstream issues to assess

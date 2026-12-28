@@ -1,13 +1,15 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.2.1 is the published version (2026-12-27, tag `v0.2.1`). The order of what comes next:
+**Start here (2026-12-28).** 0.2.1 is the published version (2026-12-27, tag `v0.2.1`). The order of what comes next:
 
 1. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
    run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
    the newest (`tools/vendor-mbedtls.sh --check`).
-2. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
-3. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
-4. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+2. **S-25 and S-26, as 0.2.2** (proposed 2026-12-28, for the maintainer to confirm). On macOS `trustSystem()` reads a bundle
+   from 2021: import the system's roots instead, as on Windows. And name the file that could not be read.
+3. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
+4. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
+5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
 
 **The plan for `tools/tlsfuzzer.sh`**, from a trial on 2026-12-27:
 - **The server** is a kama program in `tools/tlsfuzzer/`, with this package as a path dependency: a `TlsStream` over a
@@ -661,7 +663,7 @@ verifier knows more:
   - automatic root update;
   - enterprise policy.
 - On macOS, `SecTrustEvaluateWithError` honours the keychain's trust settings. `trustSystem()` there reads
-  `/etc/ssl/cert.pem` today.
+  `/etc/ssl/cert.pem` today, which is from 2021. Importing the roots (S-25) does not wait for this phase.
 - Automatic root update is the gap most likely to be met. Phase 7 found 21 usable roots in a Windows 11 machine's
   ROOT store. Enough for the servers it was tried on, but not for one whose root that machine has never needed.
 - Go's crypto/x509 and rustls-platform-verifier verify this way.
@@ -685,7 +687,7 @@ verifier knows more:
   (S-20). OpenSSL picks from the server's list. It matters only with a server that accepts one of the two and not the
   other: it refuses the client. TLS 1.3 has no such limit.
 - **`trustSystem()` trusts roots, not the system's verifier.** On Linux and macOS it reads a CA bundle file; on macOS
-  that is `/etc/ssl/cert.pem`, which Apple maintains, not the keychain. On Windows it imports the ROOT store, which
+  that is `/etc/ssl/cert.pem`, which is from 2021, not the keychain (S-25). On Windows it imports the ROOT store, which
   lacks any root Windows has not yet downloaded. `SSL_CERT_FILE` overrides it everywhere, as with OpenSSL. Phase 12
   is the system's verifier.
 - **A resuming client offers only TLS 1.3.** Mbed TLS limits a ClientHello that offers a session to that session's
