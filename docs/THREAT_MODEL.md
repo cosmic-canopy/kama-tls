@@ -58,8 +58,8 @@ Each attacker is listed with what they control and what they would gain.
    - **Controls:** what an unprivileged account may write. On Windows that includes new directories under a drive root
      (`C:\etc\ssl`), which is why `trustSystem()` probes no path there.
    - **Would gain:** a planted trust anchor.
-   - Whoever can set the process's environment (`SSL_CERT_FILE`) or write the system bundle already controls the
-     program, so they are out of scope.
+   - Whoever can set the process's environment (`SSL_CERT_FILE`), write the system bundle, or change macOS's trust settings
+     as this user or an administrator already controls the program, so they are out of scope.
 6. **Code in another isolate** of the same process.
    - **Controls:** concurrency only: setters on a shared configuration, sessions made from it, a `TlsSession` moved in.
    - **Would gain:** a data race, which in C is undefined behaviour.
@@ -100,7 +100,8 @@ Each attacker is listed with what they control and what they would gain.
   The thread-local `ktls_stepping` carries the session into the ticket callbacks.
 - **The operating system.**
   - files: `ktls_load_file`, which uses `_wfopen` on Windows;
-  - `SSL_CERT_FILE`, and the bundle paths `systemRoots` probes;
+  - `SSL_CERT_FILE`, and the bundle paths `systemRoots` probes on Linux;
+  - macOS's trust settings (`ktls_mac_collect`);
   - Windows' ROOT and Disallowed stores;
   - entropy: getrandom, BCryptGenRandom, or `/dev/random`;
   - the clock (`mbedtls_time`, `mbedtls_ms_time`), for certificate validity and ticket ages.
@@ -115,8 +116,8 @@ Each attacker is listed with what they control and what they would gain.
 - **`logKeys()`** hands out secrets that decrypt the connection. It is for debugging.
 - **`requestClientCertificate()`** completes the handshake whatever the client sends. The caller checks
   `peerCertificate()`.
-- **Trust inputs** are as trustworthy as whoever can write them: `trustFile`, `SSL_CERT_FILE`, the system bundle, the
-  Windows ROOT store.
+- **Trust inputs** are as trustworthy as whoever can write them: `trustFile`, `SSL_CERT_FILE`, the system bundle,
+  macOS's trust settings, the Windows ROOT store.
 - **The clock** is trusted for validity and lifetimes.
 - **The OS entropy source** is trusted.
 - **What the API hands back is the caller's to protect** (T7): plaintext, exporter values, key-log lines.

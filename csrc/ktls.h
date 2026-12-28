@@ -28,7 +28,7 @@ size_t ktls_strlen(const uint8_t *s);
 #define KTLS_ERR_NOTRUST (-6)  /* a session that must verify its peer has no trust roots to verify against */
 #define KTLS_TRUNCATED   (-7)  /* the transport ended without close_notify: a truncation, not an orderly end */
 #define KTLS_ERR_KEY_MISMATCH (-8)  /* the private key does not pair with the certificate */
-#define KTLS_ERR_SYSTEM_STORE (-9)  /* Windows: the certificate store could not be read, or holds no usable root */
+#define KTLS_ERR_SYSTEM_STORE (-9)  /* Windows and macOS: the system's certificate store could not be read, or holds no usable root */
 #define KTLS_ERR_NO_VERSION   (-10) /* the suites and signature algorithms allowed fit no protocol version allowed */
 #define KTLS_ERR_SIG_ALG      (-11) /* a TLS 1.2 client would sign with an algorithm its configuration does not allow */
 
@@ -58,6 +58,16 @@ int32_t ktls_config_trust_windows(ktls_config *c);
    `disallowed` (an HCERTSTORE, or NULL) does not hold it, else 0, or KTLS_ERR_NOMEM. The tests call it on stores
    they make in memory. */
 int32_t ktls_win_root_kept(const void *cert, void *disallowed);
+#endif
+#if defined(__APPLE__)
+/* macOS alone: the roots its trust settings allow for a TLS server, the user's settings before the administrator's before the
+   system's. KTLS_ERR_SYSTEM_STORE when they cannot be read or no root is kept; otherwise, as from ktls_config_trust_file, how
+   many kept roots Mbed TLS could not parse. */
+int32_t ktls_config_trust_macos(ktls_config *c);
+/* Whether that import keeps `cert` (a SecCertificateRef), 1 or 0, by its trust settings in each domain in that order: a
+   CFArrayRef, or NULL where it has none. The tests call it with settings they make in memory. */
+#define KTLS_MAC_DOMAINS 3
+int32_t ktls_mac_root_kept(const void *cert, const void *const settings[KTLS_MAC_DOMAINS]);
 #endif
 /* This side's identity, in two steps so a failure says which: the certificate chain (PEM or DER; the first
    certificate is this side's), then the private key (PEM or DER, decrypted with `password` when it has length),

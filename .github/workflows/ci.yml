@@ -77,6 +77,16 @@ jobs:
       - name: Test
         run: tools/test.sh
 
+      - name: The C unit tests (macOS)
+        if: runner.os == 'macOS'
+        run: tools/unit.sh
+
+      # What trustSystem() makes of a root that is really in the Keychain. It changes the machine's trusted roots, so it runs
+      # only here, on a machine that is thrown away.
+      - name: Roots in the Keychain
+        if: runner.os == 'macOS'
+        run: tools/keychain.sh --change-trust
+
   limbo:
     name: limbo (linux-x64)
     runs-on: ubuntu-latest

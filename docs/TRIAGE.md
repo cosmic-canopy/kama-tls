@@ -629,7 +629,7 @@ findings gate 1.0.
 **J. Platform specifics.**
 - Windows: the ROOT/Disallowed import and `_wfopen`.
 - `trustSystem()`: the paths it probes.
-- macOS: `/etc/ssl/cert.pem`.
+- macOS: `/etc/ssl/cert.pem` until 0.2.2, and the trust settings since (S-25).
 - Entropy on each target, including wasm's `/dev/random` (ROADMAP, phase 8).
 
 **K. The API and its docs.** The T8 footguns, the error text a caller may show a user, and that the README matches the

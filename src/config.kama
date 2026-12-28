@@ -42,12 +42,14 @@ extern fn int32 ktls_config_crl_pem(UnsafePtr c, UnsafeConstPtr<uint8> data, usi
 extern fn int32 ktls_config_crl_complete(UnsafePtr c, int32 on);
 @compileFor(OS_WINDOWS)
 extern fn int32 ktls_config_trust_windows(UnsafePtr c);
+@compileFor(OS_MACOS)
+extern fn int32 ktls_config_trust_macos(UnsafePtr c);
 
 // The CA bundles an operating system keeps, in the order they are tried by `trustSystem()`: Debian/Ubuntu,
-// RHEL/Fedora, openSUSE, Alpine and macOS (Apple maintains /etc/ssl/cert.pem from its own trust store).
+// RHEL/Fedora, openSUSE, and Alpine and the BSDs.
 comptime isize SYSTEM_BUNDLES = 5;
 
-@compileFor(!OS_WINDOWS)
+@compileFor(!OS_WINDOWS, !OS_MACOS)
 fn string systemBundle(isize i) {
     if (i == 0) { return "/etc/ssl/certs/ca-certificates.crt"; }
     if (i == 1) { return "/etc/pki/tls/certs/ca-bundle.crt"; }
@@ -57,12 +59,14 @@ fn string systemBundle(isize i) {
 }
 
 // What `trustSystem()` trusts when no file is named: the first CA bundle found among the usual places.
-@compileFor(!OS_WINDOWS)
+@compileFor(!OS_WINDOWS, !OS_MACOS)
 unsafe fn Result<Unit, TlsError> systemRoots(UnsafePtr c) {
     isize i = 0;
     while (i < SYSTEM_BUNDLES) {
         string candidate = systemBundle(i: i);
-        if (exists(path: candidate)) { return checked(rc: ktls_config_trust_file(c: c, path: candidate.cstr())); }
+        if (exists(path: candidate)) {
+            return checkedFile(rc: ktls_config_trust_file(c: c, path: candidate.cstr()), what: "CA", path: candidate);
+        }
         i = i + 1;
     }
     return Result::Err(error: TlsError::Config(code: -5, detail: "no system CA bundle found (set SSL_CERT_FILE)"));
@@ -74,6 +78,13 @@ unsafe fn Result<Unit, TlsError> systemRoots(UnsafePtr c) {
 @compileFor(OS_WINDOWS)
 unsafe fn Result<Unit, TlsError> systemRoots(UnsafePtr c) {
     return checked(rc: ktls_config_trust_windows(c: c));
+}
+
+// The roots macOS's trust settings allow for a TLS server, imported by ktls_config_trust_macos. Its /etc/ssl/cert.pem is
+// not read: that file is from 2021, and Apple does not keep it current (docs/SECURITY_AUDIT.md S-25).
+@compileFor(OS_MACOS)
+unsafe fn Result<Unit, TlsError> systemRoots(UnsafePtr c) {
+    return checked(rc: ktls_config_trust_macos(c: c));
 }
 
 // `<8 lower-case hex digits>.r<digits>`: a CRL in OpenSSL's hashed-directory layout.
@@ -106,6 +117,21 @@ unsafe fn int32 alpnOf(UnsafePtr c, ConstView<uint8> name) {
 unsafe fn Result<Unit, TlsError> checked(int32 rc) {
     if (rc >= 0) { return Result::Ok(value: Unit::Unit); }
     return Result::Err(error: TlsError::Config(code: rc, detail: errorText(code: rc)));
+}
+
+// The engine's codes for a file that could not be read: a private key's, and one of certificates or CRLs.
+comptime int32 KEY_FILE_UNREADABLE = -15872;
+comptime int32 X509_FILE_UNREADABLE = -10496;
+
+// A file that could not be read, by what it was to hold and its path. The code is the same for every kind.
+fn Result<Unit, TlsError> unreadable(const ref string what, const ref string path) {
+    return Result::Err(error: TlsError::Config(code: KEY_FILE_UNREADABLE, detail: "the ${what} file could not be read: ${path}"));
+}
+
+// `checked`, for a setter that loads a file of certificates or CRLs.
+unsafe fn Result<Unit, TlsError> checkedFile(int32 rc, string what, const ref string path) {
+    if (rc == X509_FILE_UNREADABLE) { return unreadable(what: what, path: path); }
+    return checked(rc: rc);
 }
 
 type resource TlsConfig implements Sendable {
@@ -156,9 +182,10 @@ type resource TlsConfig implements Sendable {
         return checked(rc: ktls_config_verify(c: this.handle, mode: 3));
     }
 
-    // Trust the CA certificates in a PEM (or DER) file.
+    // Trust the CA certificates in a PEM (or DER) file. A file that cannot be read, here and in the other setters that take
+    // one, is code -15872, and the error's text has its path.
     public unsafe fn Result<Unit, TlsError> trustFile(const ref string path) {
-        return checked(rc: ktls_config_trust_file(c: this.handle, path: path.cstr()));
+        return checkedFile(rc: ktls_config_trust_file(c: this.handle, path: path.cstr()), what: "CA", path: path);
     }
 
     // Trust the CA certificates in PEM text already in memory.
@@ -169,11 +196,20 @@ type resource TlsConfig implements Sendable {
     // Trust what the operating system trusts: the file named by SSL_CERT_FILE if it is set (as OpenSSL
     // honours it), else the system's roots. Answers how many certificates are trusted afterwards.
     //
-    // The system's roots are the first CA bundle found among the usual places on Linux and macOS. On Windows they
-    // are imported from its certificate store: the trusted roots that Windows allows for server authentication,
-    // less any in its Disallowed store. An import cannot carry what Windows' own verifier applies beyond the store:
-    // a root distrusted only for certificates issued after a date, or a root Windows downloads the first time it
-    // needs one (automatic root update), which the store lacks until then. SSL_CERT_FILE names a bundle instead.
+    // The system's roots are:
+    // - on Linux, the first CA bundle found among the usual places;
+    // - on macOS, the roots its trust settings allow for a TLS server: Apple's, with what an administrator or the user added
+    //   to the Keychain and trusted, less what they turned off. The user's word goes before the administrator's. Reading them
+    //   takes about a tenth of a second, so make the configuration once;
+    // - on Windows, the trusted roots of its certificate store that Windows allows for server authentication, less any in its
+    //   Disallowed store.
+    //
+    // An import cannot carry what the system's own verifier applies beyond that: a root distrusted only for certificates
+    // issued after a date, and on macOS a trust limited to one host or application (the root is then not trusted at all).
+    // Windows also downloads a root the first time it needs one (automatic root update), and its store lacks it until then.
+    // SSL_CERT_FILE names a bundle instead.
+    //
+    // Where the store cannot be read, as in a sandbox that forbids it, the error is code -9 and no root is added.
     public unsafe fn Result<isize, TlsError> trustSystem() {
         Optional<string> named = env(name: "SSL_CERT_FILE");
         return this.trustSystemWith(certFile: give named);
@@ -212,8 +248,9 @@ type resource TlsConfig implements Sendable {
     // pass "" for an unencrypted one.
     public unsafe fn Result<Unit, TlsError> identityFiles(const ref string certificate, const ref string key,
                                                           const ref string password) {
-        return checked(rc: ktls_config_identity_files(c: this.handle, cert: certificate.cstr(),
-                                                              key: key.cstr(), password: password.cstr()));
+        int32 rc = ktls_config_identity_files(c: this.handle, cert: certificate.cstr(), key: key.cstr(), password: password.cstr());
+        if (rc == KEY_FILE_UNREADABLE) { string what = "key"; return unreadable(what: what, path: key); }
+        return checkedFile(rc: rc, what: "certificate", path: certificate);
     }
 
     // This side's certificate chain and private key, from PEM text already in memory.
@@ -311,7 +348,7 @@ type resource TlsConfig implements Sendable {
     // Check the peer's chain against the certificate revocation lists in a PEM or DER file. Each call adds to the
     // set; `revocation(mode:)` says what a certificate whose issuer has no CRL means.
     public unsafe fn Result<Unit, TlsError> revocationFile(const ref string path) {
-        return checked(rc: ktls_config_crl_file(c: this.handle, path: path.cstr()));
+        return checkedFile(rc: ktls_config_crl_file(c: this.handle, path: path.cstr()), what: "CRL", path: path);
     }
 
     // The same, for CRLs already in memory, PEM or DER.

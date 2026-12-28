@@ -4,6 +4,30 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [SemVer](https://semver.org/). In 0.x, a minor bump may break.
 
+## [0.2.2]
+
+Needs **kama ≥ 0.9.1073**, as 0.2.1 does. The API is the same. On macOS, what `trustSystem()` trusts is not.
+
+### Security
+- **On macOS, `trustSystem()` trusts what macOS trusts today** (S-25). It read `/etc/ssl/cert.pem`, a file from 2021 that
+  Apple does not keep current. Now it imports the roots from macOS's trust settings: Apple's, with what a user or an
+  administrator added to the Keychain and trusted, less what they turned off.
+  - Sites under newer authorities verify, https://example.com among them.
+  - **Authorities that macOS has dropped are no longer trusted.** The file still had 15 of them that have not expired, three
+    of them TrustCor's. If you need one, load it with `trustFile` or `trustPem`.
+  - If you set `SSL_CERT_FILE` to get around this, you no longer need to. It still goes first when it is set.
+  - It takes about a tenth of a second, once per configuration.
+  - Settings that cannot be read, as in a sandbox that forbids it, are an error with code -9. They do not fall back to the old
+    file.
+  - A trust limited to one host or one application is not taken, since an import cannot carry the limit. A denial limited so
+    is taken as a denial for all.
+  - A program built for macOS now links Apple's Security and CoreFoundation frameworks. Every Mac has them. The manifest asks
+    for them, so you change nothing.
+
+### Fixed
+- **A file that cannot be read is named** (S-26): "the CA file could not be read: /path/ca.pem". It was "the key file could not
+  be read" for a CA, CRL or certificate file too, with no path. The code is still -15872.
+
 ## [0.2.1] — 2026-12-27
 
 Needs **kama ≥ 0.9.1073**, as 0.2.0 does. The API is the same, and so is what is negotiated and what verifies.

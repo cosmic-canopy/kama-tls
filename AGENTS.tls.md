@@ -50,6 +50,7 @@ maintainer's word.
     client's kept ticket (`ktls_ticket`, `ktls_keep_ticket`, `ktls_session_resume_with`);
   - the file loader behind every file-based setter (`ktls_load_file`), which opens a UTF-8 path as UTF-16 on Windows;
   - on Windows, the import of the certificate store's roots (`ktls_config_trust_windows`, `ktls_win_root_kept`);
+  - on macOS, the import of the trust settings' roots (`ktls_config_trust_macos`, `ktls_mac_root_kept`);
   - a `_Static_assert` per size kama spells as a literal.
 
   Entropy is Mbed TLS's builtin source (`tf-psa-crypto/platform/platform_util.c`): the getrandom syscall on Linux
@@ -139,8 +140,10 @@ maintainer's word.
   - `staging_test` holds all of this to 0, and asks the C session through the `friend` grant in `TlsStream`. A grant to a
     module that a program does not have is inert, so there is no public API for it.
 - **`tools/unit.sh` tests `ktls.c`'s static code**, under AddressSanitizer and UndefinedBehaviorSanitizer:
-  `tools/unit/buffer_test.c` includes `csrc/ktls.c`, and replaces its allocator to see what a block holds when it is freed.
-  Run it after a change to the buffers. CI's `limbo` job runs it.
+  - `tools/unit/buffer_test.c` includes `csrc/ktls.c`, and replaces its allocator to see what a block holds when it is freed.
+    Run it after a change to the buffers.
+  - `tools/unit/macos_roots_test.c` does the same with Security's calls. Run it after a change to the macOS import.
+  - CI's `limbo` job runs it, and so does its macOS job.
 - **Two builds of this package compare badly for speed.** On Apple silicon the speed of Mbed TLS's AES-GCM depends on where
   the thread's stack lies: at 2 of the 256 offsets in a 4 KiB page it ran 2 to 3 times slower (2026-12-27, Linux in a VM).
   An isolate's stack starts at the same offset on every run, so one build can be slow every time and the next one never. So
@@ -216,6 +219,16 @@ maintainer's word.
   release with zig bundled instead, so the compiler is part of the pin.
   - Git Bash and msys2's bash both rewrite a POSIX path in an environment variable for a Windows program, so
     `KTLS_TEST_CERTS` arrives as `C:/…` and `tools/test.sh` needs no Windows branch (checked 2026-10-22).
+- **`trustSystem()` on macOS imports the trust settings; it never reads `/etc/ssl/cert.pem`,** which is from 2021 (S-25).
+  - SecTrustSettings.h has the rules. The first of the user's, the administrator's and the system's settings with something to
+    say of a certificate wins. What an import cannot carry is read the safe way: a limited trust is no trust, and a limited
+    denial is a denial.
+  - A failure to read them is an error, never a fallback. What they would have turned off cannot be known.
+  - `macos_test` decides the rules on settings made in memory, and `tools/unit/macos_roots_test.c` the walk through the domains.
+    Neither depends on the machine's own settings.
+  - `tools/keychain.sh --change-trust` puts the test CA in the real Keychain. It changes the machine's trusted roots, so only
+    CI's macOS job runs it. Without the flag it changes nothing.
+  - The frameworks it needs are in `kama.json`'s `ldflags`, gated on `OS_MACOS`. `tools/build-c.sh` reads them from there.
 - **`trustSystem()` on Windows imports the certificate store; it never probes a bundle path.** There
   `/etc/ssl/cert.pem` is `C:\etc\ssl\cert.pem`, under a drive root where any user may make a directory, so probing
   it would let anyone on the machine plant a root. `systemRoots` in `src/config.kama` has a `@compileFor` twin per

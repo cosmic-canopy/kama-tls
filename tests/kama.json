@@ -5,6 +5,9 @@
   "kama": ">=0.9.1073",
   "entry": "src/main.kama",
   "dependencies": { "@kama/tls": { "path": ".." } },
-  "csources": [{ "path": "csrc/windows_roots.c", "compileFor": ["OS_WINDOWS"] }, "csrc/raw_client.c"],
+  "csources": [
+    { "path": "csrc/windows_roots.c", "compileFor": ["OS_WINDOWS"] }, { "path": "csrc/macos_roots.c", "compileFor": ["OS_MACOS"] },
+    "csrc/raw_client.c"
+  ],
   "modules": { ".": { "visibility": "internal" } }
 }

@@ -42,7 +42,7 @@ config_name=$(basename -- "$config")
 dir="$ROOT/out/c/$(uname -s)-$(uname -m)-$flavor"
 mkdir -p "$dir/obj"
 
-# The vendored sources (all but csrc/ktls.c) and the include directories, from the manifest. An entry gated with
+# The vendored sources (all but csrc/ktls.c), the include directories and macOS's frameworks, from the manifest. An entry gated with
 # `compileFor` is not part of a POSIX build, and the root manifest has none today.
 python3 -I - "$ROOT/kama.json" > "$dir/manifest.txt" <<'EOF'
 import json, os, sys
@@ -64,9 +64,13 @@ for i in incs:
 for s in srcs:
     if s != "csrc/ktls.c":
         print("S " + s)
+for e in m.get("ldflags", []):
+    if sys.platform == "darwin" and e.get("compileFor") == ["OS_MACOS"]:
+        print("L " + e["flag"])
 EOF
 incs=$(sed -n 's/^I //p' "$dir/manifest.txt")
 srcs=$(sed -n 's/^S //p' "$dir/manifest.txt")
+libs=$(sed -n 's/^L //p' "$dir/manifest.txt")   # the frameworks ktls.c needs on macOS
 
 # One compile command for every translation unit of the flavor, so the struct layouts and `mbedtls_time`'s form
 # agree across them. Paths are relative to the repository root.
@@ -133,4 +137,4 @@ for f in "$@"; do
     case "$f" in /*) abs="$abs $f" ;; *) abs="$abs $PWD/$f" ;; esac
 done
 # shellcheck disable=SC2086 # the lists are space-separated paths without spaces, and the flags are meant to split
-"$dir/cc.sh" $abs $objs "$dir/libvendored.a" $ldflags -o "$out"
+"$dir/cc.sh" $abs $objs "$dir/libvendored.a" $ldflags $libs -o "$out"

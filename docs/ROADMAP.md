@@ -5,8 +5,8 @@
 1. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
    run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
    the newest (`tools/vendor-mbedtls.sh --check`).
-2. **S-25 and S-26, as 0.2.2** (proposed 2026-12-28, for the maintainer to confirm). On macOS `trustSystem()` reads a bundle
-   from 2021: import the system's roots instead, as on Windows. And name the file that could not be read.
+2. **0.2.2's publication.** It is S-25 and S-26, below. CI has to pass first: its macOS job is the only place where a root in the
+   real Keychain is tested. Once it is published, the CHANGELOG's heading gets its date, unless the publishing session did it.
 3. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
 4. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
 5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
@@ -40,6 +40,11 @@
 - `test-bleichenbacher-*`, `test-lucky13.py` and `test-tls13-minerva.py` measure time. ktls has no RSA key exchange and no CBC,
   so only the last one bears on it.
 - It runs in a container with no network once it has what it fetches. CI's `limbo` job is the model.
+
+**0.2.2** is S-25 and S-26, which a user reported on 2026-12-28, and the maintainer put before the tlsfuzzer tool the same day.
+- **On macOS `trustSystem()` imports the trust settings' roots** (`ktls_config_trust_macos`). It read `/etc/ssl/cert.pem`, which
+  is OpenBSD's file of 2021. AGENTS.tls.md has the rules it follows.
+- **A file that cannot be read is named**, by its kind and its path. The code did not change.
 
 **0.2.1** (2026-12-27, tag `v0.2.1`, `c1fd4f4`) is T13's first step, with S-1, S-2, S-21 and S-22. It is a patch release: no answer the API gives changes.
 - **An idle session holds none of this package's staging.** It takes 39 KB on Linux, from 89, or from 122 once it had carried
@@ -662,8 +667,10 @@ verifier knows more:
   - Microsoft's date-based partial distrust of a root;
   - automatic root update;
   - enterprise policy.
-- On macOS, `SecTrustEvaluateWithError` honours the keychain's trust settings. `trustSystem()` there reads
-  `/etc/ssl/cert.pem` today, which is from 2021. Importing the roots (S-25) does not wait for this phase.
+- On macOS, `SecTrustEvaluateWithError` honours what the import of 0.2.2 (S-25) cannot carry:
+  - a trust limited to one host or application;
+  - an intermediate that the user or an administrator denied;
+  - a root Apple distrusts only for certificates issued after a date.
 - Automatic root update is the gap most likely to be met. Phase 7 found 21 usable roots in a Windows 11 machine's
   ROOT store. Enough for the servers it was tried on, but not for one whose root that machine has never needed.
 - Go's crypto/x509 and rustls-platform-verifier verify this way.
@@ -686,9 +693,9 @@ verifier knows more:
 - **A TLS 1.2 client's certificate signs with its cipher suite's hash**, SHA-256 or SHA-384, whatever the server asked for
   (S-20). OpenSSL picks from the server's list. It matters only with a server that accepts one of the two and not the
   other: it refuses the client. TLS 1.3 has no such limit.
-- **`trustSystem()` trusts roots, not the system's verifier.** On Linux and macOS it reads a CA bundle file; on macOS
-  that is `/etc/ssl/cert.pem`, which is from 2021, not the keychain (S-25). On Windows it imports the ROOT store, which
-  lacks any root Windows has not yet downloaded. `SSL_CERT_FILE` overrides it everywhere, as with OpenSSL. Phase 12
+- **`trustSystem()` trusts roots, not the system's verifier.** On Linux it reads a CA bundle file. On macOS it
+  imports the roots of the trust settings, the Keychain's among them. On Windows it imports the ROOT store, which lacks any
+  root Windows has not yet downloaded. `SSL_CERT_FILE` overrides it everywhere, as with OpenSSL. Phase 12
   is the system's verifier.
 - **A resuming client offers only TLS 1.3.** Mbed TLS limits a ClientHello that offers a session to that session's
   version, so a server that has dropped TLS 1.3 since the ticket was issued fails the handshake rather than

@@ -34,10 +34,13 @@ Result<TlsStream<TcpStream>, TlsError> tls = TlsStream::<TcpStream>.client(inner
 ```
 
 `trustSystem()` trusts what the operating system does: the bundle `SSL_CERT_FILE` names when it is set, else the
-system's CA bundle on Linux and macOS. On Windows it imports the roots the certificate store allows for server
-authentication, less any in its Disallowed store. Windows also trusts a root it downloads the first time it meets one,
-which no import can see, so a server whose root that machine has never needed may be refused; `SSL_CERT_FILE` then
-names a bundle instead.
+system's own roots.
+- **Linux:** its CA bundle.
+- **macOS:** the roots that its trust settings allow for a TLS server. Those are Apple's, with what a user or an administrator
+  added to the Keychain and trusted, less what they turned off.
+- **Windows:** the roots its certificate store allows for server authentication, less any in its Disallowed store. Windows
+  also trusts a root it downloads the first time it meets one, which no import can see. So a server whose root that machine
+  has never needed may be refused; `SSL_CERT_FILE` then names a bundle instead.
 
 A `TlsStream` is a `ReliableStream`, so `writeAll`, `BufReader` and every protocol written against the contract
 work over it. A server is the same with `TlsConfig.server()`, an identity (`identityFiles` / `identityPem`; several,

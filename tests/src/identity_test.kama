@@ -3,7 +3,7 @@
 // a non-blocking caller needs: key bits, ciphertext still to send, plaintext still to read.
 import { std::io::IoError, std::collections::DynamicArray, std::collections::FixedArray, std::fs::readFile,
          std::io::writeAll,
-         tls::TlsConfig, tls::TlsError, tls::Verify,
+         tls::TlsConfig, tls::TlsError, tls::Verify, tls::errorText,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
          tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome,
          tls_tests::keyPassword };
@@ -153,6 +153,37 @@ fn int32 sessionStateTests() {
     return f;
 }
 
+// A file that cannot be read is named by what it was to hold and by its path, under one code. It once was "the key file"
+// whichever it was (SECURITY_AUDIT.md S-26).
+fn int32 unreadable(Result<Unit, TlsError> r, const ref string file, const ref string path) {
+    string want = "the ${file} file could not be read: ${path}";
+    string got = match (give r) {
+        case Ok(value: u): "it was read";
+        case Err(error: e): match (e) { case Config(code: c, detail: d): { string n = "${c}"; := d.concat(other: ", code ").concat(other: n); } case _: e.message(); };
+    };
+    return check(ok: got.equals(other: want.concat(other: ", code -15872")), what: "unreadable: ".concat(other: want).concat(other: " (").concat(other: got).concat(other: ")"));
+}
+
+fn int32 unreadableTests() {
+    int32 f = 0;
+    string nopw = "";
+    string ca = "CA"; string crl = "CRL"; string certificate = "certificate"; string key = "key";
+    string missing = certPath(name: "no-such-file.pem");
+    string crtPath = certPath(name: "client.crt");
+    TlsConfig c = freshClient();
+    f = f + unreadable(r: c.trustFile(path: missing), file: ca, path: missing);
+    f = f + unreadable(r: c.revocationFile(path: missing), file: crl, path: missing);
+    f = f + unreadable(r: c.identityFiles(certificate: missing, key: missing, password: nopw), file: certificate, path: missing);
+    f = f + unreadable(r: c.identityFiles(certificate: crtPath, key: missing, password: nopw), file: key, path: missing);
+    Result<isize, TlsError> named = c.trustSystemWith(certFile: Optional::Some(value: copy missing));
+    Result<Unit, TlsError> bundle = match (give named) { case Ok(value: n): Result::Ok(value: Unit::Unit); case Err(error: e): Result::Err(error: give e); };
+    f = f + unreadable(r: give bundle, file: ca, path: missing);
+    // The code's own words, for a caller that has only the code.
+    string x509 = errorText(code: -10496);
+    f = f + check(ok: x509.equals(other: "the certificate or CRL file could not be read"), what: "unreadable: the engine's own words (".concat(other: x509).concat(other: ")"));
+    return f;
+}
+
 // Every file loader opens a path that is not ASCII. A path is UTF-8 in kama, and Windows opens one only as UTF-16.
 fn int32 unicodePathTests() {
     int32 f = 0;
@@ -178,6 +209,7 @@ fn int32 identityTests() {
     f = f + stepTests();
     f = f + systemTests();
     f = f + unicodePathTests();
+    f = f + unreadableTests();
     f = f + sessionStateTests();
     return f;
 }

@@ -1,0 +1,107 @@
+// Which roots the macOS import keeps, decided on trust settings made in memory (tests/csrc/macos_roots.c), so the machine's
+// own are never touched. SecTrustSettings.h has the rules the cases below spell. Then the import itself, which reads this
+// machine's settings. A root that is really in the Keychain is tools/keychain.sh's. Elsewhere there is nothing to run.
+import { std::io::IoError, std::collections::DynamicArray, std::fs::readFile, tls::TlsConfig, tls::TlsError,
+         tls_tests::check, tls_tests::fail, tls_tests::certPath };
+export { macosTests };
+
+@compileFor(OS_MACOS)
+extern "macos_roots.h";
+@compileFor(OS_MACOS)
+extern fn int32 ktls_test_mac_verdict(UnsafeConstPtr<uint8> der, usize len, int32 user, int32 admin, int32 system);
+@compileFor(OS_MACOS)
+extern fn int32 ktls_test_mac_system_roots();
+
+// What a domain's settings say of the certificate (macos_roots.h).
+comptime int32 NONE = 0;
+comptime int32 ALWAYS = 1;
+comptime int32 TRUST = 2;
+comptime int32 DENY = 3;
+comptime int32 UNSPECIFIED = 4;
+comptime int32 AS_ROOT = 5;
+comptime int32 TLS_DEFAULT = 6;
+comptime int32 TLS_DENY = 7;
+comptime int32 CLIENT_TRUST = 8;
+comptime int32 NAMED_CLIENT = 9;
+comptime int32 MAIL_TRUST = 10;
+comptime int32 MAIL_DENY = 11;
+comptime int32 HOST_TRUST = 12;
+comptime int32 HOST_DENY = 13;
+comptime int32 APP_TRUST = 14;
+comptime int32 ENCRYPT_TRUST = 15;
+comptime int32 SIGN_TRUST = 16;
+comptime int32 ANY_USE_TRUST = 17;
+comptime int32 TRUST_DENY = 18;
+comptime int32 MAIL_THEN_TLS = 19;
+
+@compileFor(OS_MACOS)
+unsafe fn int32 judge(const ref string file, int32 user, int32 admin, int32 system, bool kept, string what) {
+    Result<DynamicArray<uint8>, IoError> read = readFile(path: certPath(name: file));
+    DynamicArray<uint8> der = match (give read) { case Ok(value: b): give b; case Err(error: e): fail::<DynamicArray<uint8>>(msg: "read fixture"); };
+    int32 v = ktls_test_mac_verdict(der: der.view().dataPtr(), len: cast<usize>(der.length()), user: user, admin: admin, system: system);
+    int32 want = 0;
+    if (kept) { want = 1; }
+    return check(ok: v == want, what: "macos roots: ".concat(other: what));
+}
+
+// A self-issued CA, as every root is.
+@compileFor(OS_MACOS)
+unsafe fn int32 rootTests() {
+    int32 f = 0;
+    string ca = "ca.der";
+    f = f + judge(file: ca, user: NONE, admin: NONE, system: ALWAYS, kept: true, what: "Apple's own root is kept");
+    f = f + judge(file: ca, user: NONE, admin: NONE, system: NONE, kept: false, what: "one with no settings is not");
+    f = f + judge(file: ca, user: NONE, admin: TRUST, system: NONE, kept: true, what: "one an administrator trusts is kept");
+    f = f + judge(file: ca, user: TLS_DEFAULT, admin: NONE, system: NONE, kept: true, what: "one the user trusts for TLS is kept, and no result means trusted");
+    f = f + judge(file: ca, user: DENY, admin: NONE, system: ALWAYS, kept: false, what: "Apple's root that the user denies is not");
+    f = f + judge(file: ca, user: TLS_DENY, admin: NONE, system: ALWAYS, kept: false, what: "Apple's root that the user denies for TLS is not");
+    f = f + judge(file: ca, user: NONE, admin: DENY, system: ALWAYS, kept: false, what: "Apple's root that an administrator denies is not");
+    f = f + judge(file: ca, user: TRUST, admin: DENY, system: NONE, kept: true, what: "the user's trust goes before the administrator's denial");
+    f = f + judge(file: ca, user: DENY, admin: TRUST, system: ALWAYS, kept: false, what: "the user's denial goes before the administrator's trust");
+    f = f + judge(file: ca, user: UNSPECIFIED, admin: NONE, system: ALWAYS, kept: true, what: "settings that neither trust nor deny leave it to the next domain");
+    f = f + judge(file: ca, user: UNSPECIFIED, admin: NONE, system: NONE, kept: false, what: "settings that neither trust nor deny are not trust");
+    f = f + judge(file: ca, user: AS_ROOT, admin: NONE, system: NONE, kept: false, what: "trust \"as a root\" is not for a root");
+    f = f + judge(file: ca, user: MAIL_DENY, admin: NONE, system: ALWAYS, kept: true, what: "a denial for mail leaves TLS alone");
+    f = f + judge(file: ca, user: NONE, admin: MAIL_TRUST, system: NONE, kept: false, what: "trust for mail is not trust for TLS");
+    f = f + judge(file: ca, user: NONE, admin: CLIENT_TRUST, system: NONE, kept: false, what: "trust for TLS clients is not trust for servers");
+    f = f + judge(file: ca, user: NONE, admin: NAMED_CLIENT, system: NONE, kept: false, what: "trust for TLS clients is told by its name too");
+    f = f + judge(file: ca, user: HOST_TRUST, admin: NONE, system: NONE, kept: false, what: "trust for one host is not trust for all");
+    f = f + judge(file: ca, user: HOST_DENY, admin: NONE, system: ALWAYS, kept: false, what: "a denial for one host is a denial for all");
+    f = f + judge(file: ca, user: APP_TRUST, admin: NONE, system: NONE, kept: false, what: "trust in one application is not trust in all");
+    f = f + judge(file: ca, user: ENCRYPT_TRUST, admin: NONE, system: NONE, kept: false, what: "trust for a key usage that signs no certificate is not enough");
+    f = f + judge(file: ca, user: SIGN_TRUST, admin: NONE, system: NONE, kept: true, what: "trust for signing certificates is");
+    f = f + judge(file: ca, user: ANY_USE_TRUST, admin: NONE, system: NONE, kept: true, what: "trust for every key usage is");
+    f = f + judge(file: ca, user: TRUST_DENY, admin: NONE, system: ALWAYS, kept: false, what: "a denial counts after a trust in the same settings");
+    f = f + judge(file: ca, user: MAIL_THEN_TLS, admin: NONE, system: NONE, kept: true, what: "each policy's setting is its own");
+    return f;
+}
+
+// A certificate that another one issued: only "trust as a root" makes it an anchor.
+@compileFor(OS_MACOS)
+unsafe fn int32 issuedTests() {
+    int32 f = 0;
+    string leaf = "client.der";
+    f = f + judge(file: leaf, user: AS_ROOT, admin: NONE, system: NONE, kept: true, what: "an issued certificate trusted \"as a root\" is kept");
+    f = f + judge(file: leaf, user: ALWAYS, admin: NONE, system: NONE, kept: false, what: "an empty array is a root's alone");
+    f = f + judge(file: leaf, user: TRUST, admin: NONE, system: NONE, kept: false, what: "trust \"of a root\" is a root's alone");
+    return f;
+}
+
+@compileFor(OS_MACOS)
+unsafe fn int32 macosTests() {
+    int32 f = rootTests() + issuedTests();
+    Result<TlsConfig, TlsError> made = TlsConfig.client();
+    TlsConfig c = match (give made) { case Ok(value: x): give x; case Err(error: e): { return f + check(ok: false, what: "macos roots: client"); } };
+    Result<isize, TlsError> loaded = c.trustSystemWith(certFile: Optional::None);
+    isize count = match (give loaded) { case Ok(value: n): n; case Err(error: e): -1; };
+    // /etc/ssl/cert.pem holds another number, so this also says that it was not read. A machine whose user or administrator
+    // has settings of their own has no number to compare with.
+    int32 roots = ktls_test_mac_system_roots();
+    bool right = count > 0;
+    if (roots >= 0) { right = count == cast<isize>(roots); }
+    f = f + check(ok: right, what: "macos roots: trustSystem() trusts ${count} roots, and the system's settings have ${roots}");
+    return f;
+}
+
+@compileFor(!OS_MACOS)
+fn int32 macosTests() { return 0; }

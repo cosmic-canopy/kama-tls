@@ -41,8 +41,8 @@ A fix to `csrc/` or `src/` ships as a patch release, on the maintainer's word, w
 | G. The kama ↔ C seam | not started | T8: shrink the trusted region. S-21 (fixed). |
 | H. Configuration and build | not started | T6 (KTLS-4). |
 | I. Supply chain | not started | T10. The patch mechanism for T2 and T3. A daily job watches for a new Mbed TLS (S-15). |
-| J. Platform specifics | not started | S-25. |
-| K. The API and its docs | not started | T8's footguns, T9. S-6, S-13 and S-18 (fixed), S-22 (documented), S-26. |
+| J. Platform specifics | not started | S-25 (fixed). |
+| K. The API and its docs | not started | T8's footguns, T9. S-6, S-13 and S-18 (fixed), S-22 (documented), S-26 (fixed). |
 
 ## Findings
 
@@ -524,12 +524,17 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - Nor does it have a root that a user or an administrator added to the Keychain, or know of one they turned off.
 - **Reach:** every macOS client that calls `trustSystem()`, whose promise is to trust "what the operating system trusts". A
   site whose CA is newer than 2021 is refused. A holder of one of the 15 keys could issue for any name.
-- **Fix:** import the roots from the system's trust settings, as `ktls_config_trust_windows` does from Windows' store. A
-  prototype with `SecTrustSettingsCopyCertificates` and `SecTrustSettingsCopyTrustSettings` kept 157 roots, in 0.2 s, and
-  example.com verified with them. This Mac has no user or administrator settings, so those are untested. It needs the Security
-  and CoreFoundation frameworks linked on macOS. The system's own verifier stays phase 12's.
-  - Until then, `SSL_CERT_FILE` names a newer bundle.
-- **State:** open.
+- **Fix:** `ktls_config_trust_macos` (`csrc/ktls.c`) imports the roots from the system's trust settings, as
+  `ktls_config_trust_windows` does from Windows' store. `/etc/ssl/cert.pem` is not read on macOS any more.
+  - The first of the user's, the administrator's and the system's settings with something to say of a certificate wins, as
+    SecTrustSettings.h says. A trust limited to a host or an application is not taken, and a denial so limited is.
+  - Settings that cannot be read are `KTLS_ERR_SYSTEM_STORE`, and nothing is trusted. A sandbox that forbids the lookup of
+    trustd is one way to get there.
+  - It keeps 157 roots here in 0.1 s, and example.com verifies. The system's own verifier stays phase 12's.
+- **Regression tests:** `macos_test` (27 cases on settings made in memory, and the count of roots), `tools/unit/macos_roots_test.c`
+  (13 imports, with Security's calls replaced), and `tools/keychain.sh` (a CA in the real Keychain, on CI alone). Of 20 planted
+  faults they catch 19. The last one is a leak, which `leaks` would show: it finds none.
+- **State:** fixed in 0.2.2.
 
 #### S-26 · Info · K · Any file that cannot be read is called "the key file"
 
@@ -537,8 +542,10 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   that does not exist, all answer `Config` with "the key file could not be read". Reported by a user, for `trustFile`.
   - `ktls_load_file` answers `MBEDTLS_ERR_PK_FILE_IO_ERROR` for every kind of file, and `ktls_known_text` has one text for it.
 - **Reach:** an operator looks for the wrong file. Nothing is trusted that should not be.
-- **Fix:** words that say which file it was: the CA, CRL, certificate or key file. The code can stay as it is.
-- **State:** open.
+- **Fix:** the CA, CRL and certificate loaders answer `MBEDTLS_ERR_X509_FILE_IO_ERROR`, and `src/config.kama` says which file it
+  was, with its path. A caller still sees the one code, -15872.
+- **Regression test:** `identity_test`'s `unreadableTests`, for each setter.
+- **State:** fixed in 0.2.2.
 
 ### Upstream issues to assess
 

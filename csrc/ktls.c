@@ -44,6 +44,16 @@
 #include <wincrypt.h>
 #endif
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/SecCertificate.h>
+#include <Security/SecPolicy.h>
+#include <Security/SecTrustSettings.h>
+#endif
+#endif
+
 /* tlsExporter() (RFC 9266) is mbedtls_ssl_export_keying_material: a configuration without it has no binding. */
 #if !defined(MBEDTLS_SSL_KEYING_MATERIAL_EXPORT)
 #error "MBEDTLS_SSL_KEYING_MATERIAL_EXPORT is off: TlsStream.tlsExporter() (RFC 9266 tls-exporter) needs it"
@@ -541,7 +551,8 @@ int32_t ktls_config_verify(ktls_config *c, int32_t mode)
 /* Mbed TLS's file loaders open a path with fopen, which on Windows reads it in the ANSI code page, so a UTF-8 path
    that is not ASCII names no file there. These read a file as mbedtls_pk_load_file does (no stdio buffer, a NUL
    appended and counted when the data looks like PEM, the bytes wiped before they are freed) and hand the bytes to
-   the parser Mbed TLS's own file loader would, so every answer, the FILE_IO error included, stays the same. */
+   the parser Mbed TLS's own file loader would, so every answer stays the same but one: a CA, certificate or CRL file that
+   cannot be read is X509_FILE_IO_ERROR, where Mbed TLS says PK_FILE_IO_ERROR as for a key (SECURITY_AUDIT.md S-26). */
 static FILE *ktls_fopen(const char *path)
 {
 #if defined(_WIN32)
@@ -585,11 +596,18 @@ static void ktls_unload_file(unsigned char *buf, size_t n)
     free(buf);
 }
 
+/* ktls_load_file for a file of certificates or CRLs. */
+static int ktls_load_x509_file(const char *path, unsigned char **buf, size_t *n)
+{
+    int rc = ktls_load_file(path, buf, n);
+    return rc == MBEDTLS_ERR_PK_FILE_IO_ERROR ? MBEDTLS_ERR_X509_FILE_IO_ERROR : rc;
+}
+
 static int ktls_crt_parse_file(mbedtls_x509_crt *chain, const char *path)
 {
     unsigned char *buf;
     size_t n;
-    int rc = ktls_load_file(path, &buf, &n);
+    int rc = ktls_load_x509_file(path, &buf, &n);
     if (rc != 0) return rc;
     rc = mbedtls_x509_crt_parse(chain, buf, n);
     ktls_unload_file(buf, n);
@@ -600,7 +618,7 @@ static int ktls_crl_parse_file(mbedtls_x509_crl *chain, const char *path)
 {
     unsigned char *buf;
     size_t n;
-    int rc = ktls_load_file(path, &buf, &n);
+    int rc = ktls_load_x509_file(path, &buf, &n);
     if (rc != 0) return rc;
     rc = mbedtls_x509_crl_parse(chain, buf, n);
     ktls_unload_file(buf, n);
@@ -745,6 +763,143 @@ int32_t ktls_config_trust_windows(ktls_config *c)
 }
 #endif
 
+#if defined(__APPLE__) && TARGET_OS_OSX
+/* On macOS, trustSystem() imports the roots that the trust settings allow for a TLS server, as rustls-native-certs does. Its
+   /etc/ssl/cert.pem is a file of OpenBSD's from 2021, which Apple does not keep current (SECURITY_AUDIT.md S-25).
+
+   A certificate may have settings in three domains: the user's, the administrator's and the system's own, which are Apple's
+   roots. Each is an array of dictionaries. A dictionary has a result (trust, deny, or neither) and may limit it to a policy,
+   an application, a host or a key usage. SecTrustSettings.h has the rules, and the first domain with something to say wins.
+
+   An import cannot carry a limit to a host or an application. So a trust with such a limit is not given, and a denial with
+   one is a denial for all. Nor can it carry what the system's verifier applies beyond the settings: a denied intermediate, or
+   a root distrusted only for certificates issued after a date. */
+
+/* Whether a dictionary bears on a TLS server's certificate: it names no policy, or the TLS one, and not for clients alone. */
+static int ktls_mac_for_tls(CFDictionaryRef usage)
+{
+    const void *policy = CFDictionaryGetValue(usage, kSecTrustSettingsPolicy);
+    if (policy == NULL) return 1;
+    CFDictionaryRef of = SecPolicyCopyProperties((SecPolicyRef)policy);
+    if (of == NULL) return 0;
+    const void *oid = CFDictionaryGetValue(of, kSecPolicyOid);
+    const void *client = CFDictionaryGetValue(of, kSecPolicyClient);
+    int tls = oid != NULL && CFEqual(oid, kSecPolicyAppleSSL) && (client == NULL || !CFEqual(client, kCFBooleanTrue));
+    CFRelease(of);
+    /* The settings file tells the two TLS policies apart by a name of its own, which no header has. */
+    const void *name = CFDictionaryGetValue(usage, CFSTR("kSecTrustSettingsPolicyName"));
+    return tls && (name == NULL || !CFEqual(name, CFSTR("sslClient")));
+}
+
+/* Whether a dictionary's result holds only for a host, an application, or key usages without certificate signing. */
+static int ktls_mac_limited(CFDictionaryRef usage)
+{
+    if (CFDictionaryContainsKey(usage, kSecTrustSettingsPolicyString)) return 1;
+    if (CFDictionaryContainsKey(usage, kSecTrustSettingsApplication)) return 1;
+    const void *given = CFDictionaryGetValue(usage, kSecTrustSettingsKeyUsage);
+    SInt32 bits = 0;
+    return given != NULL && (!CFNumberGetValue(given, kCFNumberSInt32Type, &bits) ||
+                             ((uint32_t)bits & kSecTrustSettingsKeyUseSignCert) == 0);
+}
+
+/* What one domain says of a certificate: 1 trusted, -1 denied, 0 nothing. `root` is whether it is self-issued. A denial
+   counts wherever it stands in the array. */
+static int ktls_mac_says(CFArrayRef settings, int root)
+{
+    CFIndex n = CFArrayGetCount(settings);
+    if (n == 0) return root;   /* "always trust this root", which means nothing for another certificate */
+    int says = 0;
+    for (CFIndex i = 0; i < n; i++) {
+        CFDictionaryRef usage = CFArrayGetValueAtIndex(settings, i);
+        if (!ktls_mac_for_tls(usage)) continue;
+        SInt32 result = kSecTrustSettingsResultTrustRoot;   /* what a dictionary without a result means */
+        const void *given = CFDictionaryGetValue(usage, kSecTrustSettingsResult);
+        if (given != NULL && !CFNumberGetValue(given, kCFNumberSInt32Type, &result)) result = kSecTrustSettingsResultInvalid;
+        if (result == kSecTrustSettingsResultDeny) return -1;
+        SInt32 trusted = root ? kSecTrustSettingsResultTrustRoot : kSecTrustSettingsResultTrustAsRoot;
+        if (result == trusted && !ktls_mac_limited(usage)) says = 1;
+    }
+    return says;
+}
+
+int32_t ktls_mac_root_kept(const void *cert, const void *const settings[KTLS_MAC_DOMAINS])
+{
+    SecCertificateRef crt = (SecCertificateRef)cert;
+    CFDataRef subject = SecCertificateCopyNormalizedSubjectSequence(crt);
+    CFDataRef issuer = SecCertificateCopyNormalizedIssuerSequence(crt);
+    int root = subject != NULL && issuer != NULL && CFEqual(subject, issuer);
+    if (subject != NULL) CFRelease(subject);
+    if (issuer != NULL) CFRelease(issuer);
+    for (int d = 0; d < KTLS_MAC_DOMAINS; d++) {
+        int says = settings[d] != NULL ? ktls_mac_says(settings[d], root) : 0;
+        if (says != 0) return says > 0;
+    }
+    return 0;
+}
+
+/* Adds to `kept` the DER of each certificate the settings trust. A domain with no settings at all is usual for the user and
+   the administrator. Any other failure to read one is an error: what it would have turned off cannot be known. */
+static int32_t ktls_mac_collect(CFMutableArrayRef kept)
+{
+    static const SecTrustSettingsDomain domains[KTLS_MAC_DOMAINS] = {
+        kSecTrustSettingsDomainUser, kSecTrustSettingsDomainAdmin, kSecTrustSettingsDomainSystem };
+    CFArrayRef certs[KTLS_MAC_DOMAINS] = { NULL };
+    int32_t rc = 0;
+    for (int d = 0; d < KTLS_MAC_DOMAINS && rc == 0; d++) {
+        OSStatus status = SecTrustSettingsCopyCertificates(domains[d], &certs[d]);
+        if (status != errSecSuccess && status != errSecNoTrustSettings) rc = KTLS_ERR_SYSTEM_STORE;
+    }
+    for (int d = 0; d < KTLS_MAC_DOMAINS && rc == 0; d++) {
+        for (CFIndex i = 0; certs[d] != NULL && i < CFArrayGetCount(certs[d]) && rc == 0; i++) {
+            SecCertificateRef cert = (SecCertificateRef)CFArrayGetValueAtIndex(certs[d], i);
+            const void *settings[KTLS_MAC_DOMAINS] = { NULL };
+            for (int e = 0; e < KTLS_MAC_DOMAINS && rc == 0; e++) {
+                CFArrayRef one = NULL;
+                OSStatus status = certs[e] != NULL ? SecTrustSettingsCopyTrustSettings(cert, domains[e], &one) : errSecItemNotFound;
+                if (status == errSecSuccess) settings[e] = one;
+                else if (status != errSecItemNotFound && status != errSecNoTrustSettings) rc = KTLS_ERR_SYSTEM_STORE;
+            }
+            int first = 0;
+            while (first < d && settings[first] == NULL) first++;   /* a domain before this one has judged it already */
+            if (rc == 0 && first == d && ktls_mac_root_kept(cert, settings)) {
+                CFDataRef der = SecCertificateCopyData(cert);
+                if (der == NULL) rc = KTLS_ERR_NOMEM;
+                else { CFArrayAppendValue(kept, der); CFRelease(der); }
+            }
+            for (int e = 0; e < KTLS_MAC_DOMAINS; e++) if (settings[e] != NULL) CFRelease(settings[e]);
+        }
+    }
+    for (int d = 0; d < KTLS_MAC_DOMAINS; d++) if (certs[d] != NULL) CFRelease(certs[d]);
+    return rc;
+}
+
+/* The roots are collected before the first is added, so a failure changes nothing. */
+static int32_t ktls_config_trust_macos_locked(ktls_config *c)
+{
+    CFMutableArrayRef roots = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    if (roots == NULL) return KTLS_ERR_NOMEM;
+    int32_t rc = ktls_mac_collect(roots);
+    int32_t kept = 0, skipped = 0;
+    for (CFIndex i = 0; rc == 0 && i < CFArrayGetCount(roots); i++) {
+        CFDataRef der = CFArrayGetValueAtIndex(roots, i);
+        if (mbedtls_x509_crt_parse_der(&c->trust, CFDataGetBytePtr(der), (size_t)CFDataGetLength(der)) == 0) kept++;
+        else skipped++;
+    }
+    CFRelease(roots);
+    if (rc != 0) return rc;
+    if (kept == 0) return KTLS_ERR_SYSTEM_STORE;
+    c->trust_loaded = 1;
+    ktls_config_apply_trust(c);
+    return skipped;
+}
+
+int32_t ktls_config_trust_macos(ktls_config *c)
+{
+    int32_t rc = ktls_change_begin(c);
+    return rc != 0 ? rc : ktls_change_end(c, ktls_config_trust_macos_locked(c));
+}
+#endif
+
 static int32_t ktls_config_crl_file_locked(ktls_config *c, const char *path)
 {
     int rc = ktls_crl_parse_file(&c->crl, path);
@@ -876,7 +1031,7 @@ int32_t ktls_config_private_key(ktls_config *c, const uint8_t *data, size_t len,
     return rc != 0 ? rc : ktls_change_end(c, ktls_config_private_key_locked(c, data, len, password, password_len));
 }
 
-/* Both steps, from files: an unreadable file is Mbed TLS's FILE_IO error for that step. */
+/* Both steps, from files: the FILE_IO error says which could not be read, X509's the certificate and PK's the key. */
 static int32_t ktls_config_identity_files_locked(ktls_config *c, const char *cert, const char *key, const char *password)
 {
     int rc = ktls_config_identity_may_start(c);
@@ -1676,6 +1831,7 @@ static const char *ktls_known_text(int32_t code)
         switch (high) {
             case MBEDTLS_ERR_PK_TYPE_MISMATCH:       return "the key is not of the type this operation needs";
             case MBEDTLS_ERR_PK_FILE_IO_ERROR:       return "the key file could not be read";
+            case MBEDTLS_ERR_X509_FILE_IO_ERROR:     return "the certificate or CRL file could not be read";
             case MBEDTLS_ERR_PK_KEY_INVALID_VERSION: return "the key's format version is not supported";
             case MBEDTLS_ERR_PK_KEY_INVALID_FORMAT:  return "the data is not a private key in a format this library reads";
             case MBEDTLS_ERR_PK_UNKNOWN_PK_ALG:      return "the key's algorithm is not supported";
@@ -1725,7 +1881,7 @@ size_t ktls_error_text(int32_t code, uint8_t *buf, size_t cap)
     static const char notrust[] = "no trust roots to verify the peer against";
     static const char truncated[] = "the connection ended without a TLS close_notify (truncated)";
     static const char mismatch[] = "the private key does not match the certificate";
-    static const char store[] = "the Windows certificate store could not be read, or holds no root trusted for server authentication";
+    static const char store[] = "the system's certificate store could not be read, or holds no root trusted for server authentication";
     static const char noversion[] = "the cipher suites and signature algorithms allowed leave no allowed protocol version usable";
     static const char sigalg[] = "under TLS 1.2 this side's certificate would sign with an algorithm that signatureAlgorithms does not allow";
     static const char unknown[] = "an unknown error code";
@@ -1992,6 +2148,7 @@ _Static_assert(KTLS_BADCERT_NO_CRL == 0x01000000, "reasons.kama BADCERT_NO_CRL")
 _Static_assert(KTLS_BADCERT_NAME_CONSTRAINTS == 0x02000000, "reasons.kama BADCERT_NAME_CONSTRAINTS");
 _Static_assert(MBEDTLS_SSL_VERSION_TLS1_2 == 771 && MBEDTLS_SSL_VERSION_TLS1_3 == 772, "TLS version numbers");
 _Static_assert(KTLS_ERR_NOMEM == -3 && KTLS_ERR_INPUT == -5 && KTLS_ERR_KEY_MISMATCH == -8, "config.kama error codes");
+_Static_assert(MBEDTLS_ERR_PK_FILE_IO_ERROR == -15872 && MBEDTLS_ERR_X509_FILE_IO_ERROR == -10496, "config.kama's codes for a file that could not be read");
 /* src/algorithms.kama names these by their IANA code points. */
 _Static_assert(MBEDTLS_TLS1_3_AES_128_GCM_SHA256 == 0x1301 && MBEDTLS_TLS1_3_AES_256_GCM_SHA384 == 0x1302 &&
                MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256 == 0x1303, "algorithms.kama CipherSuite, TLS 1.3");
