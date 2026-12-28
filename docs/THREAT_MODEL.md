@@ -46,7 +46,7 @@ Each attacker is listed with what they control and what they would gain.
      cover; a ticket that resumes for another name or configuration.
 3. **A malicious client**, facing a ktls server.
    - **Controls:** the ClientHello (SNI, ALPN, groups, signature algorithms, PSK identities and binders, tickets from
-     anywhere, a TLS 1.3 ticket in a TLS 1.2 hello), its certificate chain, record framing, and when it stops.
+     anywhere, a TLS 1.3 ticket in a TLS 1.2 hello), early data, its certificate chain, record framing, and when it stops.
    - **Would gain:** memory corruption; a crash or hang (availability); client authentication bypassed; resumption
      with a stolen or forged ticket; the server choosing an identity for the wrong name.
 4. **Hostile input**: certificates, CRLs, keys and PEM given to `Certificate.parse`, `trustPem`, `identityPem` and
@@ -127,6 +127,8 @@ Each attacker is listed with what they control and what they would gain.
 - **What names a server** is ktls's own rule, not Mbed TLS's: `Verify` in `src/tls.kama` states it. A client checks a
   server by it, and a server chooses an identity by it. `commonNameFallback(on: true)` widens it to certificates that
   have no SAN, which is safe only when the CA checks what it puts in a common name.
+- **TLS 1.3 early data is never sent and never accepted**, since it can be replayed. Only a client that announces some may send it.
+  A server discards up to 64 KB of its records unread, and refuses more (S-27).
 - **What may be negotiated** is a fixed list of suites, groups and signature algorithms, which a caller may only narrow.
   Every suite has forward secrecy and an AEAD, and no group costs a server more than a few milliseconds (S-17). Those
   limits hold for the handshake. The signatures inside a peer's chain are judged by Mbed TLS's certificate profile.

@@ -6,10 +6,11 @@
 # S-n and T-n are findings in docs/SECURITY_AUDIT.md. A change that moves an answer moves a line here, in the same commit.
 [sample]
 
-# S-27: early data. A client that sends it loses the connection.
-sometimes closes | tls13-0rtt-garbage | * | TLS handshake failed: SSL - Verification of the message MAC failed | S-27, early data is not skipped, and S-23 loses the alert
-sometimes garbled | tls13-0rtt-garbage | * | TLS handshake failed: SSL - Verification of the message MAC failed | S-27, early data is not skipped, and S-24 is why the alert cannot be read
-alert:unexpected_message | tls13-0rtt-garbage | * | * | S-27, early data after a HelloRetryRequest is not skipped
+# Early data, which ktls skips (S-27). These two cases send a record that does not decrypt where none may come, and it is refused.
+sometimes garbled | tls13-0rtt-garbage | undecryptable record later in handshake together with early_data | TLS handshake failed: SSL - Verification of the message MAC failed | S-24, the alert is under the handshake's key
+sometimes closes | tls13-0rtt-garbage | undecryptable record later in handshake together with early_data | TLS handshake failed: SSL - Verification of the message MAC failed | S-23, the alert is lost with the socket
+sometimes garbled | tls13-0rtt-garbage | handshake with 0-RTT, HRR and early data after 2nd Client Hello | TLS handshake failed: SSL - Verification of the message MAC failed | S-24, the alert is under the handshake's key
+sometimes closes | tls13-0rtt-garbage | handshake with 0-RTT, HRR and early data after 2nd Client Hello | TLS handshake failed: SSL - Verification of the message MAC failed | S-23, the alert is lost with the socket
 alert:handshake_failure | tls13-0rtt-garbage | handshake with invalid 0-RTT and unknown version (downgrade to TLS 1.2) | * | offers CBC suites alone under TLS 1.2
 
 # SSL 2.0. (S-28, a ClientHello without extensions, is in runs.txt, with the scripts that send no other.)
@@ -78,7 +79,7 @@ alert:handshake_failure | tls13-signature-algorithms | empty list of signature m
 alert:decode_error | invalid-compression-methods | invalid compression methods | * | Mbed TLS takes 16 compression methods at most, and calls more a message that does not parse
 
 # What ktls does not have. The script is for a server that does.
-alert:handshake_failure | tls13-0rtt-garbage tls13-version-negotiation tls13-certificate-compression tls13-session-resumption certificate-verify-malformed-sig aes-gcm-nonces downgrade-protection | * | * | offers CBC suites alone under TLS 1.2
+alert:handshake_failure | tls13-version-negotiation tls13-certificate-compression tls13-session-resumption certificate-verify-malformed-sig aes-gcm-nonces downgrade-protection | * | * | offers CBC suites alone under TLS 1.2
 alert:handshake_failure | tls13-symetric-ciphers | check connection with TLS_AES_128_CCM_* | * | ktls has no CCM suite
 alert:handshake_failure | tls13-eddsa | ed* only | * | offers EdDSA alone
 alert:handshake_failure | tls13-ecdsa-support | Test with ecdsa_brainpool* | * | offers a Brainpool curve alone

@@ -363,7 +363,7 @@ offers.
 | Answers a peer's KeyUpdate | **no: the connection fails** | **no** | yes | yes | yes | yes |
 | Sends KeyUpdate unprompted | no | no | **yes**, before AES-GCM's limit (2^24 records, 0.23.11) | no | no (QUIC only) | no |
 | Post-handshake client auth | no | no | no | no | opt-in | no |
-| 0-RTT | off (decided) | compiled out here | opt-in | QUIC only | opt-in | opt-in, experimental |
+| 0-RTT | off (decided); a server skips a client's (0.2.3) | opt-in | opt-in | QUIC only | opt-in | opt-in, experimental |
 | Caller-supplied ticket keys | no (random, in memory) | yes (`mbedtls_ssl_ticket_rotate`) | through `ProducesTickets` | `SetSessionTicketKeys` | key callback | `set_tlsext_ticket_keys`, AEAD method |
 | Raw public keys | no | no | yes (0.23.16) | no | opt-in (3.2) | yes (2026-04) |
 | Caller's verification hook | no | yes (`mbedtls_ssl_set_verify`) | `ServerCertVerifier` | `VerifyConnection` | verify callbacks | `custom_verify` |
@@ -471,7 +471,7 @@ because it judges by what an attacker gains.
 - ECH, OCSP stapling, certificate compression and raw public keys;
 - SCTs and post-handshake auth;
 - QUIC, FIPS and kTLS;
-- 0-RTT (decided 2026-10-18);
+- 0-RTT (decided 2026-10-18). A server skips what a client sends of it since 0.2.3 (S-27);
 - TLS 1.0 and 1.1.
 
 ## 5. The security audit

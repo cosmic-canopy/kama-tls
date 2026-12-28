@@ -335,7 +335,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **What does not:**
   - CVE-2026-93831: `ktls_accept_ticket` has refused a TLS 1.3 ticket in a TLS 1.2 handshake since tickets arrived in 0.1.8.
   - CVE-2026-93776 and 116375 need client-certificate rules that differ by SNI, and ktls has none.
-  - CVE-2026-115491 needs early data. 90469, 93844, 115488, 93845 and 115492 need features that are off or not vendored.
+  - CVE-2026-115491 needs early data built in. It is since 0.2.3 (S-27), on 4.1.2, which has the fix. 90469, 93844, 115488, 93845 and 115492 need features that are off or not vendored.
   - CVE-2026-90470 needs a URI as the server name, and 115489 a function ktls does not call.
 - **A trial of 4.1.2**, 2026-12-26, in a scratch copy on macOS arm64 with kama 0.9.1344:
   - only `VERSION` and `SHA256` change in `tools/vendor-mbedtls.sh`. `csources` and `cincludes` come out the same;
@@ -507,8 +507,9 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
     handshake key.
 - **Reach:** interop. A client refused for its certificate cannot learn why, and may take it for damage on the wire. It is
   refused either way.
-- **Fix:** upstream's. One search of its issues on 2026-12-27 found none that names it. It can be a carried patch beside T2's.
-- **State:** open.
+- **Fix:** upstream's: [#10877](https://github.com/Mbed-TLS/mbedtls/issues/10877), with a pull request that is not merged yet
+  (#11020, 2026-12-28). It can be a carried patch beside T2's.
+- **State:** open upstream.
 
 #### S-25 · Medium · J · On macOS, `trustSystem()` trusts a bundle from 2021, not what the system trusts
 
@@ -563,10 +564,21 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Reach:** a client sends early data only with a ticket that allows it, and ktls issues none. So it takes a name that another
   server answered before, or answers beside ktls: a migration, or a mixed fleet. Such a client fails, and goes on failing if it
   offers the same ticket again. Nothing is accepted that should not be.
-- **Fix:** to decide. Upstream's option can be built in and left off at run time (`mbedtls_ssl_conf_early_data`, whose default is
-  off), so that early data is skipped and never accepted. The `#error` would become a check of that. How much is skipped has a
-  limit of its own, 1,024 bytes by default, which is less than one record.
-- **State:** open.
+- **Fix:** `MBEDTLS_SSL_EARLY_DATA` is built in (the maintainer, 2026-12-28), and `ktls_config_new` keeps early data off for every
+  configuration. No setter changes that, and an `#error` now wants the option on.
+  - The option alone fixes nothing. Mbed TLS skips up to the size that the resumed session allows, which is 0 when the server
+    did not take the ticket. That is upstream's [#11039](https://github.com/Mbed-TLS/mbedtls/issues/11039), and its pull
+    request (#11040) is not merged yet. So `ktls_skip_early_data` sets the size: 65,536 bytes of records.
+  - More than that ends the handshake, so a client cannot keep one busy for ever.
+  - What else the option builds in was read. It allocates the ALPN name of each ticket that a server opens, and Mbed TLS frees
+    it on every path since 4.1.2 (CVE-2026-115491). A client reads the size that a ticket allows, and uses it for nothing.
+- **Regression test:** `resumption_test`'s `earlyDataTests`, with a raw Mbed TLS client: another server's ticket, a
+  HelloRetryRequest, the server's own ticket, and more than the limit. Each of these fails some of them: early data switched on,
+  no limit set by ktls, and no limit at all. The fuzz corpus has a seed for each way of skipping.
+  - tlsfuzzer's script passes but for three cases: one offers CBC suites alone, and two send a record that does not
+    decrypt after the early data has ended, which ktls has to refuse.
+  - By hand on 2026-12-28, the `s_client` above gets "Early data was rejected" from ktls, a full handshake and its answer.
+- **State:** fixed in 0.2.3.
 
 #### S-28 · Info · C · A ClientHello without extensions is refused as one that does not parse
 
@@ -592,7 +604,8 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 - **Reach:** interop, in both roles. A client cannot reach a server whose certificate has many names, or whose chain is long. A
   server refuses a client whose chain is that long. ML-DSA certificates would bring this to ordinary servers: an
   ML-DSA-65 key and signature take 5,261 bytes, so a chain of three is there.
-- **Fix:** to decide. It needs a change to Mbed TLS, so a patch beside T2's, and an upstream report. A larger message needs a limit
+- **Fix:** to decide. It needs a change to Mbed TLS, so a patch beside T2's. Upstream has it as
+  [#10906](https://github.com/Mbed-TLS/mbedtls/issues/10906), with no pull request (2026-12-28). A larger message needs a limit
   of its own, or a peer decides how much memory a handshake takes. OpenSSL's default for a certificate chain is 100 KB.
 - **State:** open.
 
@@ -603,7 +616,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
   - RFC 8446 section 4.2.3: "The length of the Salt MUST be equal to the length of the output of the digest algorithm". Mbed TLS
     verifies with `PSA_ALG_RSA_PSS_ANY_SALT` (`mbedtls_pk_verify_ext`), so a server's signature is held to no more than that.
 - **Reach:** none known. The signature is still one by the certificate's key, over this handshake.
-- **Fix:** upstream's. Report it.
+- **Fix:** upstream's: [#10876](https://github.com/Mbed-TLS/mbedtls/issues/10876).
 - **State:** open upstream.
 
 #### S-31 · Low · C · Under TLS 1.3 an ECDSA key's curve is not held to the one that its algorithm names
@@ -670,7 +683,7 @@ Each was found and sourced in TRIAGE §3, where the full evidence is. The decisi
 
 ### Upstream issues to assess
 
-These are open Mbed TLS issues from 2026-08 that bear on how ktls uses Mbed TLS. Each becomes a finding, or "not a
+These are open Mbed TLS issues, from 2026-08 but for the last, that bear on how ktls uses Mbed TLS. Each becomes a finding, or "not a
 finding", once checked.
 
 - [#10916](https://github.com/Mbed-TLS/mbedtls/issues/10916) (D, E): TLS 1.3 application traffic secrets survive in an
@@ -680,3 +693,6 @@ finding", once checked.
   connection without a visible `unexpected_message` alert. Confirmed on 2026-12-28 with tlsfuzzer: it is part of S-32.
 - [#10708](https://github.com/Mbed-TLS/mbedtls/issues/10708) (C): a handshake message may span a key change.
 - [#10881](https://github.com/Mbed-TLS/mbedtls/issues/10881) (C): KeyUpdate. This is T2.
+- [#11158](https://github.com/Mbed-TLS/mbedtls/issues/11158) (D), of 2026-12-24: a server answers `decrypt_error` where no suite fits
+  the client's ticket, instead of a full handshake. Not a finding: a ticket opens only in the configuration that sealed it, whose
+  suites are frozen, so only a client that dropped a suite in between gets there.

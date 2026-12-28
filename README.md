@@ -72,9 +72,9 @@ next.resumeWith(session: give s);                                   // s from `k
 bool fast = next.resumed();                                         // false when it fell back to a full handshake
 ```
 
-A resumed session always runs a fresh (EC)DHE key exchange, and 0-RTT data is never sent or accepted. A `TlsSession`
-lives in memory only and is used once. TLS 1.2 does not resume, and a server that asks for client certificates issues
-no tickets, since a resumed session carries none.
+A resumed session always runs a fresh (EC)DHE key exchange, and 0-RTT data is never sent or accepted. A server skips
+what a client sends of it, and the connection goes on. A `TlsSession` lives in memory only and is used once. TLS 1.2 does
+not resume, and a server that asks for client certificates issues no tickets, since a resumed session carries none.
 
 **What it negotiates:**
 

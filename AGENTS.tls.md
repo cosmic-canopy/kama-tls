@@ -81,6 +81,11 @@ maintainer's word.
   step loop in `ktls_handshake` stops before it, and a server finishes with one `mbedtls_ssl_handshake` call. The same
   loop records what Mbed TLS keeps only in its handshake state: whether the server asked for a certificate, and
   whether the handshake resumed.
+- **`MBEDTLS_SSL_EARLY_DATA` is on only so that a server can skip early data** (S-27). Nothing may switch early data on: it can be
+  replayed. `ktls_config_new` sets it off, and there is no setter.
+  - `ktls_skip_early_data` says how much is skipped, since Mbed TLS's own limit is 0 for a ticket that the server did not take
+    (upstream #11039). It runs after every step of a server's handshake. Read it again when a release has upstream's fix.
+  - The option also builds code into tickets and the client. A new Mbed TLS's advisories on early data count for this package.
 - **A client's session is bound by ktls, not by Mbed TLS.** Mbed TLS compares a ticket's host name with `strcmp`,
   fails the handshake on a mismatch, and takes two sessions with no name (an IP literal, or none) as a match. So
   `ktls_session_resume_with` checks the configuration's id (a process-wide counter, never the pointer) and the name

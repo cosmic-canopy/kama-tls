@@ -4,6 +4,17 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [SemVer](https://semver.org/). In 0.x, a minor bump may break.
 
+## [0.2.3]
+
+Needs **kama ≥ 0.9.1073**, as 0.2.2 does. The API is the same, and so is what is negotiated and what verifies.
+
+### Fixed
+- **A client that sends TLS 1.3 early data (0-RTT) keeps its connection** (S-27). A client may send some with a ticket that another
+  server gave it for the same name, after a migration or in a mixed fleet. This package never accepts early data, since it can be
+  replayed. But it ended the handshake with an error where RFC 8446 has a server skip the data and go on. Now it skips up to 64 KB
+  of it and does a full handshake, and the client sends the data again itself.
+  - Early data is still never read and never sent, and a server's own tickets allow none. There is no setting for it.
+
 ## [0.2.2] — 2026-12-28
 
 Needs **kama ≥ 0.9.1073**, as 0.2.1 does. The API is the same. On macOS, what `trustSystem()` trusts is not.

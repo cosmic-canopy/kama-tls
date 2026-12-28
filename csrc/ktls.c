@@ -59,11 +59,13 @@
 #error "MBEDTLS_SSL_KEYING_MATERIAL_EXPORT is off: TlsStream.tlsExporter() (RFC 9266 tls-exporter) needs it"
 #endif
 
-/* Session resumption (TlsConfig.sessionTickets) is TLS 1.3 tickets with a fresh (EC)DHE. Never 0-RTT data, which an
-   attacker can replay, and never pure PSK, which gives up forward secrecy (ktls_mbedtls_user_config.h). */
-#if defined(MBEDTLS_SSL_EARLY_DATA)
-#error "MBEDTLS_SSL_EARLY_DATA is on: 0-RTT data can be replayed, and @kama/tls neither sends nor accepts it"
+/* 0-RTT data can be replayed, so ktls neither sends nor accepts it (ktls_config_new). But a server has to skip what a client
+   sends with another server's ticket (ktls_skip_early_data), and Mbed TLS has that code under this option alone. */
+#if !defined(MBEDTLS_SSL_EARLY_DATA)
+#error "MBEDTLS_SSL_EARLY_DATA is off: a client that sends early data would lose its connection to a ktls server"
 #endif
+/* Session resumption (TlsConfig.sessionTickets) is TLS 1.3 tickets with a fresh (EC)DHE. Never pure PSK, which gives up
+   forward secrecy (ktls_mbedtls_user_config.h). */
 #if defined(MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED)
 #error "MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED is on: a resumed session must keep forward secrecy (psk_dhe_ke only)"
 #endif
@@ -434,6 +436,7 @@ ktls_config *ktls_config_new(int32_t server)
         ktls_config_release(c);
         return NULL;
     }
+    mbedtls_ssl_conf_early_data(&c->conf, MBEDTLS_SSL_EARLY_DATA_DISABLED);   /* never sent, never accepted: no setter changes it */
     ktls_config_apply_verify(c);
     ktls_config_suites_locked(c, ktls_suites_aes_first, KTLS_SUITES);   /* all of each list, in its own order */
     ktls_config_groups_locked(c, ktls_groups, KTLS_GROUPS);
@@ -1559,6 +1562,21 @@ static int ktls_may_sign(ktls_session *s)
     return rc != 0 ? rc : KTLS_ERR_SIG_ALG;
 }
 
+/* How many bytes of early data a server skips, as they come in records. Tickets for early data usually allow 14 or 16 KB, and
+   each record adds 17 bytes to that. A peer that sends more is refused, so it cannot keep a handshake busy for ever. */
+#define KTLS_EARLY_DATA_SKIPPED 65536
+
+/* A client that announced early data may have sent it. Mbed TLS skips the records, up to the size that the resumed session
+   allows. That is 0 when the server did not take the client's ticket, which is when there is something to skip, and 0 in every
+   ticket of ktls's own (upstream #11039). So the size is set here, after the step that read the ClientHello and before the next
+   one reads on. Once there is nothing more to skip it is 0 again, and so it is in the ticket that the server then sends. */
+static void ktls_skip_early_data(ktls_session *s)
+{
+    if (s->ssl.session_negotiate == NULL) return;
+    int skipping = s->ssl.discard_early_data_record != MBEDTLS_SSL_EARLY_DATA_NO_DISCARD;
+    s->ssl.session_negotiate->max_early_data_size = skipping ? KTLS_EARLY_DATA_SKIPPED : 0;
+}
+
 /* mbedtls_ssl_handshake is a loop over mbedtls_ssl_handshake_step; it is run here a step at a time, so that
    between steps a client can note a CertificateRequest, and either side whether the handshake resumed, both of which
    Mbed TLS keeps only in its handshake state and may free when the handshake ends. A TLS 1.3 server's
@@ -1575,6 +1593,7 @@ int32_t ktls_handshake(ktls_session *s)
             if (!s->config->server && s->ssl.handshake->client_auth) s->cert_requested = 1;
             s->resumed = ktls_resuming(s);
         }
+        if (s->config->server) ktls_skip_early_data(s);
         if (rc != 0) break;
     }
     if (rc == 0 && s->config->server) rc = mbedtls_ssl_handshake(&s->ssl);

@@ -2,10 +2,10 @@
 
 **Start here (2026-12-28).** 0.2.2 is the published version (2026-12-28, tag `v0.2.2`). The order of what comes next:
 
-1. **0.2.3: S-27**, a client that sends TLS 1.3 early data loses its connection. The maintainer chose the fix on 2026-12-28: build
-   Mbed TLS's early-data code in, and keep it off at run time.
+1. **0.2.3's publication.** It is S-27, below.
 2. **What `tools/tlsfuzzer.sh` found besides**, to be decided one by one. S-29 (Medium: a handshake message over about 16 KB) needs
-   a patch to Mbed TLS, like T2 and S-24. S-31, S-32 and S-23 could be fixed in ktls.
+   a patch to Mbed TLS, like T2 and S-24. S-31, S-32 and S-23 could be fixed in ktls. Upstream knows S-24, S-29 and S-30, and has
+   a pull request for S-24 alone. S-28, S-33, S-34 and S-16 are still to be reported there.
 3. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
 4. **The audit's areas A to K.** The tools of TRIAGE section 5.3 that are still to build are BoGo, TLS-Anvil,
    testssl.sh and the interop matrix.
@@ -19,6 +19,9 @@ found S-27 to S-35. What it does not cover:
 - timing. `test-tls13-minerva.py` measures ECDSA signatures and needs more software, so it is left for area E;
 - ML-KEM, until T4, and record size limits (RFC 8449), which ktls does not offer;
 - a ktls client. tlsfuzzer tests servers only. BoGo and TLS-Anvil test both.
+
+**0.2.3** is S-27: a client that sends TLS 1.3 early data keeps its connection. The maintainer chose the fix on 2026-12-28. Mbed
+TLS's early-data code is built in and stays off, so a server skips what a client sends of it, and never reads it.
 
 **0.2.2** (2026-12-28, tag `v0.2.2`, `0d50023`) is S-25 and S-26, which a user reported on 2026-12-28, and the maintainer put
 before the tlsfuzzer tool the same day.
@@ -402,8 +405,8 @@ section, tests in `tests/`, the gate on every platform the package then supports
    ticket in a TLS 1.2 handshake itself (CVE-2026-93831), and ktls keeps its own check.
 7. **Pure PSK is compiled out**: `#undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED` in
    `csrc/ktls_mbedtls_user_config.h`, so no configuration can negotiate it. A server sets EPHEMERAL | PSK_EPHEMERAL; a
-   client EPHEMERAL alone until it opts in. `ktls.c` has an `#error` if psk_ke or `MBEDTLS_SSL_EARLY_DATA` is ever on,
-   and if tickets, `MBEDTLS_HAVE_TIME` or psk_dhe_ke is off.
+   client EPHEMERAL alone until it opts in. `ktls.c` has an `#error` if psk_ke is ever on, and if tickets,
+   `MBEDTLS_HAVE_TIME` or psk_dhe_ke is off. `MBEDTLS_SSL_EARLY_DATA` was held off so too until 0.2.3 (S-27).
 8. **A ticket that cannot be written fails a TLS 1.3 handshake**, and Mbed TLS refuses to send a lifetime over 7 days.
    So the setter refuses one.
 9. **A resuming ClientHello offers only the session's version** (`ssl_client.c`), so a server that has dropped TLS 1.3

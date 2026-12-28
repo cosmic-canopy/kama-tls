@@ -5,6 +5,7 @@
    fuzz_cert and fuzz_load, from the test certificates.
 
    seeds OUT_DIR    writes OUT_DIR/<target>/<label>, and fails when a pairing does not complete. */
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS   /* a session's early-data fields */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,8 +130,9 @@ static void fuzz_pair(const char *label, int sv, int cv, const char *name, int k
     free(to_client.data);
 }
 
-/* A raw Mbed TLS client with its own defaults against server variant `sv`, for a ClientHello ktls's client never sends:
-   `name` as SNI exactly as given, and every suite and group Mbed TLS has. */
+/* A raw Mbed TLS client with its own defaults against server variant `sv`, for what ktls's client never sends: `name` as SNI
+   exactly as given, every suite and group Mbed TLS has, and early data. With `keep` it leaves its ticket there. With `offer` it
+   offers that ticket, made to allow early data, and sends some. */
 typedef struct {
     fuzz_wire out;
     fuzz_bytes in;
@@ -156,8 +158,9 @@ static int fuzz_raw_recv(void *ctx, unsigned char *buf, size_t len)
 
 static void fuzz_raw_take(void *ctx, const uint8_t *buf, size_t len) { fuzz_append(&((fuzz_raw *)ctx)->in, buf, len); }
 
-static void fuzz_raw_client(const char *label, int sv, const char *name)
+static void fuzz_raw_client(const char *label, int sv, const char *name, mbedtls_ssl_session *keep, mbedtls_ssl_session *offer)
 {
+    static const unsigned char early[2500] = "early data";
     int32_t err;
     fuzz_rng_reset(FUZZ_SERVER, (uint32_t)sv);
     fuzz_rng_reset(FUZZ_CLIENT, 0);
@@ -173,9 +176,17 @@ static void fuzz_raw_client(const char *label, int sv, const char *name)
     mbedtls_ssl_init(&ssl);
     int rc = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
+    if (offer != NULL) mbedtls_ssl_conf_early_data(&conf, MBEDTLS_SSL_EARLY_DATA_ENABLED);
     if (rc == 0) rc = mbedtls_ssl_setup(&ssl, &conf);
     if (rc == 0) rc = mbedtls_ssl_set_hostname(&ssl, name);
     mbedtls_ssl_set_bio(&ssl, &raw, fuzz_raw_send, fuzz_raw_recv, NULL);
+    if (rc == 0 && offer != NULL) {
+        offer->max_early_data_size = UINT32_MAX;
+        offer->ticket_flags |= MBEDTLS_SSL_TLS1_3_TICKET_ALLOW_EARLY_DATA;
+        rc = mbedtls_ssl_set_session(&ssl, offer);
+        for (int i = 0; rc == 0 && i < 2; i++)
+            rc = mbedtls_ssl_write_early_data(&ssl, early, sizeof early) == (int)sizeof early ? 0 : -1;
+    }
     fuzz_side ss = { .s = server, .client = 0 };
     int done = 0, closed = 0;
     for (int turn = 0; rc == 0 && turn < 64 && !ss.closed && !ss.failed; turn++) {
@@ -186,7 +197,12 @@ static void fuzz_raw_client(const char *label, int sv, const char *name)
             else if (h != MBEDTLS_ERR_SSL_WANT_READ) rc = h;
         } else if (ss.wrote && !closed) {
             closed = 1;
-            rc = mbedtls_ssl_close_notify(&ssl);
+            unsigned char got[16];
+            if (keep != NULL) {   /* the first read holds the ticket, and the next one processes it */
+                for (int i = 0; i < 4 && (rc = mbedtls_ssl_read(&ssl, got, sizeof got)) == MBEDTLS_ERR_SSL_WANT_READ; i++) {}
+                rc = rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET ? mbedtls_ssl_get_session(&ssl, keep) : -1;
+            }
+            if (rc == 0) rc = mbedtls_ssl_close_notify(&ssl);
         }
         fuzz_rng_party(FUZZ_SERVER);
         fuzz_step(&ss, fuzz_raw_take, &raw);
@@ -195,8 +211,13 @@ static void fuzz_raw_client(const char *label, int sv, const char *name)
         fprintf(stderr, "seeds: %s: the connection did not complete (client %d, server done %d failed %d)\n", label, rc, ss.done, ss.failed);
         exit(1);
     }
+    if (offer != NULL && mbedtls_ssl_get_early_data_status(&ssl) != MBEDTLS_SSL_EARLY_DATA_STATUS_REJECTED) {
+        fprintf(stderr, "seeds: %s: the early data was not rejected\n", label);
+        exit(1);
+    }
     fuzz_write_stream("fuzz_server", label, sv, &to_server);
-    printf("seeds: %-24s client sent %5zu bytes, server sent %5zu\n", label, to_server.len, raw.in.len);
+    printf("seeds: %-24s client sent %5zu bytes, server sent %5zu%s\n", label, to_server.len, raw.in.len,
+           ktls_resumed(server) ? ", resumed" : "");
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
     fuzz_rng_party(FUZZ_CONFIG);
@@ -271,7 +292,15 @@ int main(int argc, char **argv)
         fuzz_pair(label, 1, 3, names[i], FUZZ_KEEP_SERVER, NULL, NULL);
     }
 
-    fuzz_raw_client("s1-raw-sni-dot", 1, "localhost.");
+    fuzz_raw_client("s1-raw-sni-dot", 1, "localhost.", NULL, NULL);
+    /* Early data, which a server skips: with its own ticket, with another server's, and after a HelloRetryRequest. */
+    mbedtls_ssl_session early;
+    mbedtls_ssl_session_init(&early);
+    fuzz_raw_client("s1-raw-ticket", 1, "localhost", &early, NULL);
+    fuzz_raw_client("s1-raw-early-own", 1, "localhost", NULL, &early);
+    fuzz_raw_client("s4-raw-early", 4, "localhost", NULL, &early);
+    fuzz_raw_client("s5-raw-early-retry", 5, "localhost", NULL, &early);
+    mbedtls_ssl_session_free(&early);
     fuzz_pair("s1-c13-cn", 1, 13, NULL, FUZZ_KEEP_SERVER | FUZZ_KEEP_CLIENT, NULL, NULL);
 
     /* Client certificates, TLS 1.3 and TLS 1.2 (where the client's Certificate is in the clear). */

@@ -1,6 +1,6 @@
 /* A raw Mbed TLS client, run against a ktls server session in memory, for ClientHellos the package's own client never
    sends: a TLS 1.3 ticket offered in a TLS 1.2 handshake, a TLS 1.2 client asking for a ticket, suites and groups that
-   ktls does not have, and an SNI name with a trailing dot. The client reads the server's output buffer and feeds its
+   ktls does not have, early data, and an SNI name with a trailing dot. The client reads the server's output buffer and feeds its
    input buffer through ktls.h, as kama's TlsStream does. Built for every target (tests/kama.json). */
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS   /* a session's version and ticket length */
 
@@ -119,6 +119,86 @@ int32_t ktls_test_raw_resume(const char *cert, const char *key, int32_t which)
     mbedtls_ssl_free(&first);
     mbedtls_ssl_session_free(&ticket);
     mbedtls_ssl_config_free(&conf);
+    ktls_config_release(c);
+    return result;
+}
+
+/* The second connection of ktls_test_raw_early_data. */
+static int32_t raw_early(ktls_config *c, mbedtls_ssl_context *ssl, size_t amount)
+{
+    static const unsigned char early[4096] = "early data, which the server must never read";
+    int32_t err = 0, result = -21;
+    ktls_session *server = ktls_session_new(c, NULL, &err);
+    if (server == NULL) return -20;
+    mbedtls_ssl_set_bio(ssl, server, raw_send, raw_recv, NULL);
+    for (size_t sent = 0; sent < amount;) {
+        size_t n = amount - sent < sizeof early ? amount - sent : sizeof early;
+        int rc = mbedtls_ssl_write_early_data(ssl, early, n);
+        if (rc <= 0) goto done;
+        sent += (size_t)rc;
+    }
+    int client_done = 0, server_done = 0;
+    result = -22;
+    for (int turn = 0; turn < 64 && !(client_done && server_done); turn++) {
+        if (!server_done) {
+            int32_t rc = ktls_handshake(server);
+            if (rc == KTLS_OK) server_done = 1;
+            else if (rc != KTLS_WANT_READ) { result = 2; goto done; }
+        }
+        if (!client_done) {
+            int rc = mbedtls_ssl_handshake(ssl);
+            if (rc == 0) client_done = 1;
+            else if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) { result = 2; goto done; }
+        }
+    }
+    if (!(client_done && server_done)) goto done;
+    uint8_t got[64];
+    if (mbedtls_ssl_write(ssl, (const unsigned char *)"after", 5) != 5) goto done;
+    int32_t n = ktls_read(server, got, sizeof got);
+    if (n != 5 || memcmp(got, "after", 5) != 0 || ktls_read(server, got, sizeof got) != KTLS_WANT_READ) result = 3;
+    else if (mbedtls_ssl_get_early_data_status(ssl) != MBEDTLS_SSL_EARLY_DATA_STATUS_REJECTED) result = 4;
+    else result = ktls_resumed(server);
+done:
+    ktls_session_free(server);
+    return result;
+}
+
+int32_t ktls_test_raw_early_data(const char *cert, const char *key, int32_t which, size_t amount)
+{
+    static const uint16_t retry[] = { MBEDTLS_SSL_IANA_TLS_GROUP_SECP384R1 };   /* no client here sends a share for it first */
+    ktls_config *c = raw_server(cert, key), *other = raw_server(cert, key);
+    mbedtls_ssl_config conf;
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_ssl_session ticket;
+    mbedtls_ssl_session_init(&ticket);
+    mbedtls_ssl_context first, second;
+    mbedtls_ssl_init(&first);
+    mbedtls_ssl_init(&second);
+    int32_t result = -11;
+    if (c != NULL && other != NULL && (which != KTLS_TEST_EARLY_RETRY || ktls_config_groups(other, retry, 1) == 0) &&
+        raw_client_conf(&conf, MBEDTLS_SSL_VERSION_TLS1_3, MBEDTLS_SSL_VERSION_TLS1_3) == 0 &&
+        mbedtls_ssl_setup(&first, &conf) == 0 && mbedtls_ssl_set_hostname(&first, "localhost") == 0) {
+        mbedtls_ssl_conf_early_data(&conf, MBEDTLS_SSL_EARLY_DATA_ENABLED);
+        result = raw_connect(c, &first, &ticket);
+    }
+    if (result == 0) {
+        result = -13;
+        if (ticket.max_early_data_size != 0 || (ticket.ticket_flags & MBEDTLS_SSL_TLS1_3_TICKET_ALLOW_EARLY_DATA) != 0) {
+            result = -14;   /* a ktls server's ticket allows none, and this one does */
+        } else {
+            ticket.max_early_data_size = UINT32_MAX;
+            ticket.ticket_flags |= MBEDTLS_SSL_TLS1_3_TICKET_ALLOW_EARLY_DATA;
+            if (mbedtls_ssl_setup(&second, &conf) == 0 && mbedtls_ssl_set_hostname(&second, "localhost") == 0 &&
+                mbedtls_ssl_set_session(&second, &ticket) == 0) {
+                result = raw_early(which == KTLS_TEST_EARLY_OWN ? c : other, &second, amount);
+            }
+        }
+    }
+    mbedtls_ssl_free(&second);
+    mbedtls_ssl_free(&first);
+    mbedtls_ssl_session_free(&ticket);
+    mbedtls_ssl_config_free(&conf);
+    ktls_config_release(other);
     ktls_config_release(c);
     return result;
 }

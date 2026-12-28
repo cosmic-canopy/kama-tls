@@ -25,6 +25,11 @@
    secrecy. Pure-PSK resumption (psk_ke) is compiled out, so no configuration can offer or accept it. */
 #undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
 
+/* A client may send TLS 1.3 early data with a ticket that another server gave it, and RFC 8446 section 4.2.10 has a server
+   that wants none skip it. The code that skips it is part of this option. ktls.c keeps early data switched off in every
+   configuration, so a server never accepts any and a client never sends any: it can be replayed. */
+#define MBEDTLS_SSL_EARLY_DATA
+
 /* Not used by TLS: PKCS#7 containers, writing certificates and CSRs, and serialising a live session. Test
    certificates come from the openssl CLI (tools/gen-certs.sh). */
 #undef MBEDTLS_PKCS7_C

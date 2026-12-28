@@ -13,6 +13,17 @@
    0 a broken fixture (the first connection did not complete, or no ticket came). */
 int32_t ktls_test_raw_resume(const char *cert, const char *key, int32_t which);
 
+/* The cases ktls_test_raw_early_data runs. A raw client takes a ticket from one ktls server, as above, and is made to believe that
+   it allows early data. Then it connects to a second server with that ticket, and sends `amount` bytes of early data. */
+#define KTLS_TEST_EARLY_FOREIGN 0  /* the second server is another one, and cannot read the ticket */
+#define KTLS_TEST_EARLY_RETRY 1    /* so again, and it asks for another group first (HelloRetryRequest) */
+#define KTLS_TEST_EARLY_OWN 2      /* the second server is the first one, and takes the ticket */
+
+/* How that went: 0 a full handshake or 1 a resumed one, and in both the server skipped all the early data, read the "after" that the
+   client sent next and nothing else, and the client was told that its early data was rejected. 2 the handshake failed, 3 the server
+   read something else, 4 the client was told something else, or below 0 for a broken fixture. */
+int32_t ktls_test_raw_early_data(const char *cert, const char *key, int32_t which, size_t amount);
+
 /* A raw TLS 1.2 client that asks a ktls server with tickets on for one: the length of the ticket it was sent, or below
    0 for a broken fixture. */
 int32_t ktls_test_raw_tls12_ticket(const char *cert, const char *key);
