@@ -2,14 +2,12 @@
 
 **Start here (2026-12-27).** 0.2.1 is the published version (2026-12-27, tag `v0.2.1`). The order of what comes next:
 
-1. **0.2.1 is published**, on kama 0.9.1331's release after its gate passed there and on 0.9.1073. Its CHANGELOG heading is
-   dated, and the tag is on the published commit.
-2. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
+1. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
    run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
    the newest (`tools/vendor-mbedtls.sh --check`).
-3. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
-4. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
-5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+2. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
+3. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
+4. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
 
 **The plan for `tools/tlsfuzzer.sh`**, from a trial on 2026-12-27:
 - **The server** is a kama program in `tools/tlsfuzzer/`, with this package as a path dependency: a `TlsStream` over a
@@ -41,13 +39,13 @@
   so only the last one bears on it.
 - It runs in a container with no network once it has what it fetches. CI's `limbo` job is the model.
 
-**0.2.1** is T13's first step, with S-1, S-2, S-21 and S-22. It is a patch release: no answer the API gives changes.
+**0.2.1** (2026-12-27, tag `v0.2.1`, `c1fd4f4`) is T13's first step, with S-1, S-2, S-21 and S-22. It is a patch release: no answer the API gives changes.
 - **An idle session holds none of this package's staging.** It takes 39 KB on Linux, from 89, or from 122 once it had carried
   a full record each way. On macOS it is 47 KB, from 100 or 133. What is left is Mbed TLS's own, 33 KB of it record buffers.
   Those are T13's second step.
 - **It was built another way than planned.** The plan freed the buffers by rules about when a session is idle. Reading and
   writing in the engine's own memory needs no rule and no copy, and is not slower. TRIAGE T13 has both and the measurements.
-- **Every local leg passed on `7f85ff0`**, whose code is what is to be published:
+- **Every local leg passed on `7f85ff0`**, whose code is what was published:
   - `tools/unit.sh`, on both systems;
   - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1364 and 0.9.1354);
   - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both, with no answer moved;
@@ -57,8 +55,8 @@
     too small to be taken, and taking key-log lines wipes them already;
   - by hand against OpenSSL 3.6.4, as client and as server, TLS 1.2 and 1.3: 64 MiB each way, compared byte for byte. That
     is how S-22 was found.
-- **CI on `a0158d6`:** Windows x86-64, Linux x86-64, the C unit tests and x509-limbo passed. The macOS arm64 job never started,
-  because GitHub had no machine for it. The same script passed on macOS arm64 here, with the same compiler (0.9.1073).
+- **CI passed on the published commit**, all four jobs: Windows x86-64, Linux x86-64, macOS arm64, and the C unit tests with
+  x509-limbo. The publishing session ran the gate too, on kama 0.9.1331 and 0.9.1073.
 
 **0.2.0** (2026-12-27, tag `v0.2.0`, `495235a`) closed the audit's two High findings, T3 (by failing closed) and S-7. The
 CHANGELOG says what it changes for a user.
