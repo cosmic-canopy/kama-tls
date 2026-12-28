@@ -31,17 +31,33 @@ want() {
 want "a CA the system does not know" "not trusted" "$bin" "$der"
 want "settings that cannot be read" "error -9" sandbox-exec -p '(version 1)(allow default)(deny mach-lookup)' "$bin" "$der"
 if [ "$change" -eq 1 ]; then
+    # Root alone may not change the administrator's trust settings since macOS 11: a dialog asks for a password, and on a
+    # machine without a person it waits for ever. So the right to is opened first, and put back at the end. macOS 15 refuses
+    # that while System Integrity Protection is on, and CI's machines have it off. Every step has a time limit.
     keychain=/Library/Keychains/System.keychain
-    trap 'sudo security remove-trusted-cert -d "$crt" 2>/dev/null || true; sudo security delete-certificate -c "kama-tls test CA" "$keychain" >/dev/null 2>&1 || true' EXIT
-    sudo security add-trusted-cert -d -r trustRoot -p ssl -k "$keychain" "$crt"
+    right=com.apple.trust-settings.admin
+    admin() { sudo perl -e 'alarm 30; exec @ARGV or exit 127' security "$@"; }
+    must() { admin "$@" < /dev/null || { echo "keychain.sh: security $1 failed or took 30 seconds (exit $?)" >&2; exit 1; }; }
+    rule=$(mktemp)
+    security authorizationdb read "$right" > "$rule" 2>/dev/null
+    [ -s "$rule" ] || { echo "keychain.sh: no rule for $right to put back" >&2; exit 1; }
+    restore() {
+        admin remove-trusted-cert -d "$crt" >/dev/null 2>&1 || true
+        admin delete-certificate -c "kama-tls test CA" "$keychain" >/dev/null 2>&1 || true
+        admin authorizationdb write "$right" < "$rule" >/dev/null 2>&1 || echo "keychain.sh: $right was not put back" >&2
+        rm -f "$rule"
+    }
+    trap restore EXIT
+    must authorizationdb write "$right" allow
+    must add-trusted-cert -d -r trustRoot -p ssl -k "$keychain" "$crt"
     want "trusted for TLS by an administrator" "trusted" "$bin" "$der"
-    sudo security add-trusted-cert -d -r deny -p ssl -k "$keychain" "$crt"
+    must add-trusted-cert -d -r deny -p ssl -k "$keychain" "$crt"
     want "denied by an administrator" "not trusted" "$bin" "$der"
-    sudo security add-trusted-cert -d -r trustRoot -p smime -k "$keychain" "$crt"
+    must add-trusted-cert -d -r trustRoot -p smime -k "$keychain" "$crt"
     want "trusted for mail alone" "not trusted" "$bin" "$der"
-    sudo security add-trusted-cert -d -r trustRoot -k "$keychain" "$crt"
+    must add-trusted-cert -d -r trustRoot -k "$keychain" "$crt"
     want "trusted for everything" "trusted" "$bin" "$der"
-    sudo security remove-trusted-cert -d "$crt"
+    must remove-trusted-cert -d "$crt"
     want "in the Keychain without trust settings" "not trusted" "$bin" "$der"
 fi
 echo "keychain.sh: OK"

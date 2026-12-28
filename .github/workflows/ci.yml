@@ -85,7 +85,10 @@ jobs:
       # only here, on a machine that is thrown away.
       - name: Roots in the Keychain
         if: runner.os == 'macOS'
-        run: tools/keychain.sh --change-trust
+        timeout-minutes: 5
+        run: |
+          tools/keychain.sh --change-trust 2>&1 | tee keychain.log ||
+            { echo "::error title=keychain.sh::$(tail -8 keychain.log | tr '\n' '|')"; exit 1; }
 
   limbo:
     name: limbo (linux-x64)
