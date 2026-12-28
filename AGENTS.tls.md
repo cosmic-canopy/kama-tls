@@ -195,7 +195,8 @@ maintainer's word.
   - The server is `tools/tlsfuzzer/src/main.kama`, a `TlsStream` over a `TcpStream`, so it tests what a user runs. After a failed
     read it drops the stream without `close()`: a close_notify after the fatal alert fails the case.
   - tlsfuzzer is GPLv2 and tlslite-ng LGPLv2. They are fetched into `out/`, never tracked and never imported: `run.py` runs the
-    scripts as programs, and reads what they print. `sitecustomize.py` seeds Python's `random`, so a sample repeats.
+    scripts as programs, and reads what they print. `sitecustomize.py` seeds Python's `random`, so a sample repeats, and hides the
+    machine's own Python packages, which the scripts would use.
   - `runs.txt` has a line for every script of the pin: how it is run, or that ktls refuses all it offers, or why it is skipped.
   - In `expected.txt` a line whose outcome is `sends:` or `waits` means that ktls went on where the script wants a refusal. Its
     reason starts with a finding, or with the RFC's section that allows it. `sometimes` is for a result that depends on timing.

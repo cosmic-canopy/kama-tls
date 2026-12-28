@@ -179,7 +179,7 @@ def main():
         for d in drift:
             print("  " + d)
         if os.environ.get("GITHUB_ACTIONS") == "true":     # an annotation, which shows without the job's log
-            shown = "\n".join(d[:300] for d in drift[:40])
+            shown = "\n".join(d[:1000] for d in drift[:40])
             print("::error title=tlsfuzzer::" + shown.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
         return 1
     print("\ncompare: the results match %s" % args.baseline)

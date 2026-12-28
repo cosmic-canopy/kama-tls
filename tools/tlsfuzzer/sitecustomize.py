@@ -1,5 +1,7 @@
 """sitecustomize.py: what run.py adds to each script's Python, which imports a module of this name before the script starts.
 
+- It hides the Python packages that the machine has. The suite uses several when it finds them (zstandard, gmpy2, M2Crypto), and
+  then runs other cases, or fails. Only the pinned ones, which come through PYTHONPATH, are left.
 - It seeds `random`, and what the suite asks `random.SystemRandom` for, so the values that a script makes up are the same on
   every run. Keys are still random: they come from os.urandom.
 - The cases are chosen with a generator of their own, so the choice does not hang on how many values came before it.
@@ -9,6 +11,9 @@
 """
 import os
 import random
+import sys
+
+sys.path[:] = [p for p in sys.path if not {"site-packages", "dist-packages"} & set(p.replace(os.sep, "/").split("/"))]
 
 SEED = 20261228
 random.seed(SEED)
