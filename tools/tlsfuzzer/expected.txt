@@ -123,7 +123,7 @@ closes | tls13-signature-algorithms | * | TLS handshake failed: invalid input da
 closes | tls13-version-negotiation | SSL 2.0 ClientHello with * | TLS handshake failed: SSL - An invalid SSL record was received | an SSLv2 ClientHello is refused as it must be (RFC 6176 3), and without an alert (S-32)
 sends:Handshake(server_hello, hello_retry_request) | tls13-no-unknown-groups | long list of unknown (between 1 and 259) | unexpected end of file | RFC 8446 4.2.7 has groups that ktls does have in that range
 other:Expected extension not matched for type key_share, * | tls13-no-unknown-groups | long list of unknown (between 1 and 259) plus a recognised group | unexpected end of file | groups that ktls has are in that range, and it chooses one of them
-other:ApplicationData of unexpected size: 16383, expected: 16384 | tls13-lengths | length: 16384 | unexpected end of file | Mbed TLS puts 16,383 bytes in a TLS 1.3 record at most, and the last one in the next
+other:ApplicationData of unexpected size: 16383, expected: 16384 | tls13-lengths | length: 16384 | * | Mbed TLS puts 16,383 bytes in a TLS 1.3 record at most, and the last one in the next. The script hangs up before it has read that, so the server sees an end or a reset
 closes | certificate-verify-malformed | * | TLS handshake failed: a signature does not verify | S-32, a signature that does not verify
 alert:decode_error | certificate-malformed | fuzz empty certificate * | * | a Certificate that does not parse
 sends:Handshake(server_hello) | tls13-signature-algorithms | only * sigalgs | TLS handshake failed: SSL - The handshake negotiation failed | RFC 8446 4.1.1's handshake_failure does come, after the ServerHello

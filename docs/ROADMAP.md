@@ -22,6 +22,15 @@ found S-27 to S-35. What it does not cover:
 
 **0.2.3** is S-27: a client that sends TLS 1.3 early data keeps its connection. The maintainer chose the fix on 2026-12-28. Mbed
 TLS's early-data code is built in and stays off, so a server skips what a client sends of it, and never reads it.
+- **Every local leg passed on `f876641`**, whose code is what is to be published:
+  - `tools/unit.sh`, on both systems;
+  - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1380 and 0.9.1379);
+  - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both, with no answer moved;
+  - the fuzz seeds and smoke run, and 30 minutes each of `fuzz_server` and `fuzz_client`, with no crash, leak or hang;
+  - `tools/tlsfuzzer.sh`: the sample on both systems, and every case on Linux;
+  - four planted faults in the fix, all caught;
+  - by hand against OpenSSL 3.6.4: its client's early data is rejected and its connection goes on, and a ktls client resumes with
+    a ticket that allows early data.
 
 **0.2.2** (2026-12-28, tag `v0.2.2`, `0d50023`) is S-25 and S-26, which a user reported on 2026-12-28, and the maintainer put
 before the tlsfuzzer tool the same day.
