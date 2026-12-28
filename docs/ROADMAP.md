@@ -1,29 +1,33 @@
 # Roadmap
 
-**Start here (2026-12-27).** 0.2.0 is published, and nothing is unfinished on `main`. The order of what comes next:
+**Start here (2026-12-27).** 0.2.1 is built and not yet published. 0.2.0 is the newest published version. The order of what
+comes next:
 
-1. **First, the Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28.
-   Check that its first run started and passed. When a run of it fails, vendor that release before anything else here.
-   On 2026-12-27 4.1.2 was the newest.
-2. **0.2.1: what an idle session holds** (T13's step 1), with S-1 and S-2. It is a patch release, since no answer the
-   API gives changes. TRIAGE T13 has the measurements and the steps, and SECURITY_AUDIT.md has S-1 and S-2.
-   - The code: `ktls_buffer_append`, `ktls_buffer_free` and `ktls_read` in `csrc/ktls.c`, and `pullIn`, `pushOut` and
-     `scratch` in `src/stream.kama`.
-   - In this order:
-     1. S-2 and S-1, in `ktls_buffer_append`: checked size arithmetic, and growth that wipes the block it leaves.
-        `ktls_buffer_append` is static, so S-2's test is a C program that `#include`s `csrc/ktls.c`, built with
-        `tools/build-c.sh`.
-     2. The ceiling test, failing first: the staging a session holds after a handshake, and after a full record each
-        way. Nothing reports that today, so it needs a way to ask.
-     3. The buffers: start at one whole record, free `in` and `out` between records before a wait, and hold `scratch`
-        only while bytes move.
-   - Measure a bulk transfer before and after. The release must not make it slower.
-   - The comment that explains `ktls_handshake`'s step loop sits above `ktls_may_sign`, which was put between them. Move
-     it back.
-   - It changes what a peer's bytes reach, so it needs every leg, with a 30-minute `fuzz.sh run` of `fuzz_server` and of
-     `fuzz_client`.
+1. **Publish 0.2.1**, on the maintainer's word, once CI has passed on it. Then the CHANGELOG's heading gets its date, and this
+   section says so.
+2. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
+   run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
+   the newest (`tools/vendor-mbedtls.sh --check`).
 3. **The audit's next tool**, the TCP server for tlsfuzzer (TRIAGE §5), and areas A to K.
 4. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+
+**0.2.1** is T13's first step, with S-1, S-2, S-21 and S-22. It is a patch release: no answer the API gives changes.
+- **An idle session holds none of this package's staging.** It takes 39 KB on Linux, from 89, or from 122 once it had carried
+  a full record each way. On macOS it is 47 KB, from 100 or 133. What is left is Mbed TLS's own, 33 KB of it record buffers.
+  Those are T13's second step.
+- **It was built another way than planned.** The plan freed the buffers by rules about when a session is idle. Reading and
+  writing in the engine's own memory needs no rule and no copy, and is not slower. TRIAGE T13 has both and the measurements.
+- **Every local leg passed on `7f85ff0`**, whose code is what is to be published:
+  - `tools/unit.sh`, on both systems;
+  - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1364 and 0.9.1354);
+  - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both, with no answer moved;
+  - the fuzz seeds and smoke run, and 30 minutes each of `fuzz_server` and `fuzz_client` on `4709fdd`, whose C is the same.
+    No crash, leak or hang;
+  - 31 planted faults in the buffers and the stream. The tests caught all but two, which change nothing: a wrapped double is
+    too small to be taken, and taking key-log lines wipes them already;
+  - by hand against OpenSSL 3.6.4, as client and as server, TLS 1.2 and 1.3: 64 MiB each way, compared byte for byte. That
+    is how S-22 was found.
+- CI has not seen it yet: Windows x86-64 and Linux x86-64 cannot run here.
 
 **0.2.0** (2026-12-27, tag `v0.2.0`, `495235a`) closed the audit's two High findings, T3 (by failing closed) and S-7. The
 CHANGELOG says what it changes for a user.
@@ -466,8 +470,9 @@ binaries import only system DLLs: KERNEL32, WS2_32, bcrypt, ntdll and the UCRT.
 
 **Threading: `MBEDTLS_THREADING_PTHREAD` on every target.** The `_WIN32` guard in
 `csrc/ktls_crypto_user_config.h` is gone.
-- kama's isolates are pthreads everywhere: `kama_isolate.h` calls `pthread_create`. mingw-w64 and zig link
-  winpthreads statically, so there is no `libwinpthread-1.dll` import.
+- kama's isolates were pthreads everywhere: `kama_isolate.h` called `pthread_create`. mingw-w64 and zig link
+  winpthreads statically, so there is no `libwinpthread-1.dll` import. By kama 0.9.1073 an isolate on Windows starts with
+  `_beginthreadex`. Nothing changes here, since winpthreads' mutexes work from any thread.
 - So the configuration's lock from phase 6, and Mbed TLS's own locks, follow with no code change.
 - The `MBEDTLS_THREADING_ALT` layer planned on 2026-10-18 was not needed. That was a `threading_alt.h` over
   `SRWLOCK`, and `ktls_init` as an `InitOnceExecuteOnce`. It was planned against a winpthreads DLL and a toolchain
