@@ -2,14 +2,13 @@
 
 **Start here (2026-12-28).** 0.2.2 is the published version (2026-12-28, tag `v0.2.2`). The order of what comes next:
 
-1. **The Mbed TLS watch.** `.github/workflows/mbedtls-watch.yml` runs daily at 06:23 UTC, from 2026-12-28. Check that its first
-   run started and passed. When a run of it fails, vendor that release before anything else here. On 2026-12-27 4.1.2 was
-   the newest (`tools/vendor-mbedtls.sh --check`).
-2. **0.2.2 is published**, after CI passed on `f1d6fa0`, its macOS job with the real Keychain among it, and the gate passed on
-   kama 0.9.1331's release and on 0.9.1073. Its CHANGELOG heading is dated, and the tag is on the published commit.
-3. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
-4. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
-5. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+1. **The audit's next tool: `tools/tlsfuzzer.sh`**, planned below. Then areas A to K.
+2. **S-23 and S-24**, which a trial of that tool found. S-24 is a patch to Mbed TLS, so it goes with T2's.
+3. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+
+**Before any of them, look at the Mbed TLS watch** (`.github/workflows/mbedtls-watch.yml`, daily). When a run of it fails, vendor
+that release first. Its first run passed on 2026-12-28, so 4.1.2 was the newest then. It is due at 06:23 UTC and came at 16:57:
+GitHub starts scheduled runs late when it is busy, and may drop one.
 
 **The plan for `tools/tlsfuzzer.sh`**, from a trial on 2026-12-27:
 - **The server** is a kama program in `tools/tlsfuzzer/`, with this package as a path dependency: a `TlsStream` over a
@@ -41,18 +40,24 @@
   so only the last one bears on it.
 - It runs in a container with no network once it has what it fetches. CI's `limbo` job is the model.
 
-**0.2.2** is S-25 and S-26, which a user reported on 2026-12-28, and the maintainer put before the tlsfuzzer tool the same day.
+**0.2.2** (2026-12-28, tag `v0.2.2`, `0d50023`) is S-25 and S-26, which a user reported on 2026-12-28, and the maintainer put
+before the tlsfuzzer tool the same day.
 - **On macOS `trustSystem()` imports the trust settings' roots** (`ktls_config_trust_macos`). It read `/etc/ssl/cert.pem`, which
   is OpenBSD's file of 2021. AGENTS.tls.md has the rules it follows.
 - **A file that cannot be read is named**, by its kind and its path. The code did not change.
-- **Every local leg passed on `a86905d`**, whose code is what is to be published:
+- **Every local leg passed on `a86905d`**, whose code is what was published:
   - `tools/unit.sh`, on both systems, and the parts of `tools/keychain.sh` that change nothing;
   - the gate on macOS arm64 and Linux aarch64, on kama 0.9.1073 and on the dev compiler (0.9.1374 on macOS);
   - `sanitize.sh thread` on macOS, and `address` on both; x509-limbo on both, with no answer moved;
   - the fuzz seeds and smoke run. On Linux the C changed only in the code for an unreadable file, so there was no long run;
   - on macOS, 24 public sites verified under `trustSystem()`, example.com among them, and badssl.com's self-signed, untrusted
     and expired ones were refused. On Linux example.com verified.
-- **Not run yet: a root in the real Keychain.** `tools/keychain.sh --change-trust` is a step of CI's macOS job.
+- **CI passed on `f1d6fa0`**, all four jobs. Its macOS job runs `tools/keychain.sh --change-trust`, where macOS itself writes the
+  settings: a root an administrator adds is trusted, and one of Apple's that an administrator denies is not. The publishing
+  session ran the gate too, on kama 0.9.1331 and 0.9.1073.
+- **Not run: a root in the user's own settings**, in the real Keychain. Writing one needs a password dialog. `macos_test` and
+  `tools/unit/macos_roots_test.c` cover it.
+- The registry's tarball is the tag's files, all 333 of them, compared 2026-12-28.
 
 **0.2.1** (2026-12-27, tag `v0.2.1`, `c1fd4f4`) is T13's first step, with S-1, S-2, S-21 and S-22. It is a patch release: no answer the API gives changes.
 - **An idle session holds none of this package's staging.** It takes 39 KB on Linux, from 89, or from 122 once it had carried
