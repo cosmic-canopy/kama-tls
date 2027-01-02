@@ -1,14 +1,14 @@
 // Which roots the Windows import keeps, decided on certificate stores made in memory (tests/csrc/windows_roots.c), so
 // the machine's own stores are never touched: a root Windows allows for server authentication is kept, and one it
 // restricts to other uses, turns off, or also holds in its Disallowed store is not. Elsewhere there is nothing to run.
-import { std::io::IoError, std::collections::DynamicArray, std::collections::ConstView, std::fs::readFile,
+import { std::io::IoError, std::collections::DynamicArray, std::collections::View, std::fs::readFile,
          tls_tests::check, tls_tests::fail, tls_tests::certPath };
 export { windowsTests };
 
 @compileFor(OS_WINDOWS)
 extern "windows_roots.h";
 @compileFor(OS_WINDOWS)
-extern fn int32 ktls_test_root_verdict(UnsafeConstPtr<uint8> der, usize len, int32 eku, int32 disallow);
+extern fn int32 ktls_test_root_verdict(UnsafePtr<const uint8> der, usize len, int32 eku, int32 disallow);
 
 // The EKU property the in-memory store gives a root (windows_roots.h).
 comptime int32 EKU_NONE = 0;
@@ -23,7 +23,7 @@ fn DynamicArray<uint8> derOf(const ref string name) {
 }
 
 @compileFor(OS_WINDOWS)
-unsafe fn bool kept(ConstView<uint8> der, int32 eku, int32 disallow, string what) {
+unsafe fn bool kept(View<const uint8> der, int32 eku, int32 disallow, string what) {
     int32 v = ktls_test_root_verdict(der: der.dataPtr(), len: cast<usize>(der.length()), eku: eku, disallow: disallow);
     if (v < 0) { return fail::<bool>(msg: "windows roots: the in-memory stores for '${what}'"); }
     return v == 1;

@@ -1,7 +1,7 @@
 // Why a certificate is rejected, as flags and in words. Every BADCERT_ and BADCRL_ constant that a certificate or a CRL
 // can set, against one that sets it and nothing else, and the text for each flag, for all of them, and for none that
 // anybody defined.
-import { std::collections::DynamicArray, std::collections::ConstView, std::fs::readFile, std::io::IoError,
+import { std::collections::DynamicArray, std::collections::View, std::fs::readFile, std::io::IoError,
          tls::TlsConfig, tls::TlsError, tls::Verify, tls::Certificate, tls::errorText,
          tls::BADCERT_EXPIRED, tls::BADCERT_FUTURE, tls::BADCERT_REVOKED, tls::BADCERT_NAME_MISMATCH, tls::BADCERT_NOT_TRUSTED,
          tls::BADCERT_KEY_USAGE, tls::BADCERT_EXT_KEY_USAGE, tls::BADCERT_BAD_MD, tls::BADCERT_BAD_KEY, tls::BADCERT_NO_CRL,
@@ -15,7 +15,7 @@ export { reasonsTests };
 
 extern "ktls.h";
 extern fn usize ktls_verify_text(uint32 flags, UnsafePtr<uint8> buf, usize cap);
-extern fn string kama_string_from_raw(UnsafeConstPtr<uint8> src, isize start, isize len);
+extern fn string kama_string_from_raw(UnsafePtr<const uint8> src, isize start, isize len);
 
 // A client that trusts `ca`, with `crl` loaded when it names one, meets a server presenting `cert`.
 fn Outcome meet(const ref string ca, const ref string crl, bool complete, const ref string cert, const ref string host) {

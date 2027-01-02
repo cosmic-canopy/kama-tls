@@ -1,7 +1,7 @@
 // What a completed session does: versions, ALPN, client certificates, data in both directions at size, an
 // orderly close against a truncation, and the channel bindings (RFC 5929 tls-server-end-point, RFC 9266 tls-exporter).
 import { core::println, std::io::IoError, std::io::IoErrorKind, std::io::writeAll, std::collections::DynamicArray,
-         std::collections::FixedArray, std::collections::ConstView, std::fs::readText,
+         std::collections::FixedArray, std::collections::View, std::fs::readText,
          std::encoding::base64::decode as b64decode, std::encoding::base64::DecodeError,
          std::digest::sha256::sha256,
          tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress,
@@ -289,7 +289,7 @@ fn DynamicArray<uint8> pemBody(const ref string path) {
     return match (give der) { case Ok(value: b): give b; case Err(error: e): fail::<DynamicArray<uint8>>(msg: "base64"); };
 }
 
-fn bool sameBytes(ConstView<uint8> a, ConstView<uint8> b) {
+fn bool sameBytes(View<const uint8> a, View<const uint8> b) {
     if (a.length() != b.length()) { return false; }
     isize i = 0;
     while (i < a.length()) { if (a[i] != b[i]) { return false; } i = i + 1; }

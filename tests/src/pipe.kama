@@ -2,7 +2,7 @@
 // test run in one thread over it — no socket, no port, no timing — and an end can be shut to model a peer
 // that vanished without a close_notify, damage what it sent to model a corrupted record, or refuse writes to
 // model a full socket buffer.
-import { std::io::IoError, std::io::IoErrorKind, std::net::ReliableStream, std::collections::View, std::collections::ConstView,
+import { std::io::IoError, std::io::IoErrorKind, std::net::ReliableStream, std::collections::View,
          std::collections::DynamicArray, std::memory::Shared };
 export { PipeEnd, pipePair };
 
@@ -11,7 +11,7 @@ type resource Queue {
     isize head = 0;
     bool shut = false;
     public ctor make() { this.bytes = DynamicArray.empty(); this.head = 0; this.shut = false; }
-    public fn void push(ConstView<uint8> b) {
+    public fn void push(View<const uint8> b) {
         isize i = 0;
         while (i < b.length()) { this.bytes.add(item: b[i]); i = i + 1; }
     }
@@ -42,7 +42,7 @@ type resource Wires {
     Queue ab;
     Queue ba;
     public ctor make() { this.ab = Queue.make(); this.ba = Queue.make(); }
-    public fn void send(bool fromA, ConstView<uint8> b) { if (fromA) { this.ab.push(b: b); } else { this.ba.push(b: b); } }
+    public fn void send(bool fromA, View<const uint8> b) { if (fromA) { this.ab.push(b: b); } else { this.ba.push(b: b); } }
     public fn isize receive(bool atA, View<uint8> into) { if (atA) { return this.ba.pull(into: into); } return this.ab.pull(into: into); }
     public fn void close(bool fromA) { if (fromA) { this.ab.close(); } else { this.ba.close(); } }
     public fn void garble(bool fromA) { if (fromA) { this.ab.garble(); } else { this.ba.garble(); } }
@@ -59,7 +59,7 @@ type resource PipeEnd implements ReliableStream {
         if (n < 0) { return Result::Err(error: IoError.make(kind: IoErrorKind::WouldBlock)); }
         return Result::Ok(value: n);
     }
-    public fn Result<isize, IoError> write(ConstView<uint8> bytes) {
+    public fn Result<isize, IoError> write(View<const uint8> bytes) {
         if (this.writesBlocked) { return Result::Err(error: IoError.make(kind: IoErrorKind::WouldBlock)); }
         this.wires.send(fromA: this.isA, b: bytes);
         return Result::Ok(value: bytes.length());

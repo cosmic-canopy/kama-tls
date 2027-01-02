@@ -1,4 +1,4 @@
-import { std::collections::ConstView, std::collections::DynamicArray, std::collections::FixedArray, tls::TlsError, tls::errorText };
+import { std::collections::View, std::collections::DynamicArray, std::collections::FixedArray, tls::TlsError, tls::errorText };
 export { Certificate, CertificateNames, NameKind };
 
 // A certificate on its own — parsed from PEM or DER, with no session — and the names a certificate carries, for a
@@ -7,7 +7,7 @@ export { Certificate, CertificateNames, NameKind };
 // certificate a peer presented.
 
 extern "ktls.h";
-extern fn UnsafePtr ktls_cert_parse(UnsafeConstPtr<uint8> data, usize len, UnsafePtr<int32> err);
+extern fn UnsafePtr ktls_cert_parse(UnsafePtr<const uint8> data, usize len, UnsafePtr<int32> err);
 extern fn void ktls_cert_free(UnsafePtr c);
 extern fn usize ktls_cert_der(UnsafePtr c, UnsafePtr<uint8> buf, usize cap);
 extern fn usize ktls_cert_names(UnsafePtr c, UnsafePtr<uint8> buf, usize cap);
@@ -70,7 +70,7 @@ type resource Certificate implements Sendable {
     unsafe ctor adopt(UnsafePtr handle) { this.handle = handle; }
 
     // A certificate from PEM text or DER bytes. A `Config` error says why it did not parse.
-    public unsafe ctor Result<Certificate, TlsError> parse(ConstView<uint8> bytes) {
+    public unsafe ctor Result<Certificate, TlsError> parse(View<const uint8> bytes) {
         int32 err = 0;
         UnsafePtr c = ktls_cert_parse(data: bytes.dataPtr(), len: cast<usize>(bytes.length()), err: addr(of: err));
         if (c == null) { return Result::Err(error: TlsError::Config(code: err, detail: errorText(code: err))); }

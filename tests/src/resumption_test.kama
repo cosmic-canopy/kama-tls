@@ -13,9 +13,9 @@ import { std::io::IoError, std::io::writeAll, std::collections::DynamicArray, st
 export { resumptionTests, withTickets, sessionFrom, mustSession, Resume, resume, isResumed, told, clientHello, extensionBody, be16 };
 
 extern "raw_client.h";
-extern fn int32 ktls_test_raw_resume(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key, int32 which);
-extern fn int32 ktls_test_raw_early_data(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key, int32 which, usize amount);
-extern fn int32 ktls_test_raw_tls12_ticket(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key);
+extern fn int32 ktls_test_raw_resume(UnsafePtr<const cchar> cert, UnsafePtr<const cchar> key, int32 which);
+extern fn int32 ktls_test_raw_early_data(UnsafePtr<const cchar> cert, UnsafePtr<const cchar> key, int32 which, usize amount);
+extern fn int32 ktls_test_raw_tls12_ticket(UnsafePtr<const cchar> cert, UnsafePtr<const cchar> key);
 
 comptime int64 HOUR = 3600i64;
 // ClientHello extensions (RFC 8446 section 4.2): psk_key_exchange_modes, and pre_shared_key, which must come last.

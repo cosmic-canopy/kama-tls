@@ -3,8 +3,7 @@
 Instructions for an AI coding agent. `kama` is a C-family language (C#-like syntax, no garbage
 collector, RAII, mandatory named parameters) that compiles to portable C.
 
-Every tool that reads `AGENTS.md` picks this up automatically. For the ones that don't, run
-`kama agents list`.
+Every tool that reads `AGENTS.md` picks this up automatically. For the ones that don't, run `kama agents list`.
 
 ## Ask the compiler instead of guessing
 
@@ -12,13 +11,13 @@ Every tool that reads `AGENTS.md` picks this up automatically. For the ones that
 Prefer it to searching the tree — it is one process, one file, no editor and no language server.
 
 ```sh
-kama query <kama.json> <file> --search Widget # find a symbol BY NAME, across the package
+kama query <kama.json> <file> --search Widget # find a symbol BY NAME, across the package (--deps: and what it imports)
 kama query <file> --symbols                   # outline of one file
 kama stats <kama.json>                        # what the whole project IS, in numbers (--json too)
-kama query <file> --complete L:C              # candidates + FULL signatures with parameter names
-kama query <file> --type L:C                  # what is this, exactly
+kama query <file> --complete L:C              # candidates + FULL signatures: names, `ref`/`const ref`, types
+kama query <file> --type L:C                  # what is this, exactly (a function: its declaration)
 kama query <file> --def L:C                   # where is it declared
-kama query <kama.json> <file> --refs L:C      # every use, across the package
+kama query <kama.json> <file> --refs L:C      # every use, across the package (--impl L:C: what implements it)
 kama query <file> --diagnostics               # analysis diagnostics, structured
 ```
 
@@ -26,37 +25,32 @@ kama query <file> --diagnostics               # analysis diagnostics, structured
 put `kama.json` (or `kama_workspace.json`) *before* it and the same question is asked across the whole
 project — which is the only way to reach a symbol you cannot already point at.
 
-Add `--json` to any of them for one stable envelope: `{"schema":1,"mode":…,"file":…,"results":[…]}`.
+Add `--json` to any of them for one stable envelope: `{"schema":3,"mode":…,"file":…,"results":[…]}`.
 Coordinates are **1-based line, 0-based column** — do not assume both are 1-based.
 
-**Ask everything about a file in ONE command.** Modes are repeatable and combinable, answered in the
-order given from a single analysis — and that analysis is essentially the entire cost of a query, so
-this is a large saving, not a tidy one:
+**Ask everything about a file in ONE command.** Modes are repeatable and combinable, answered in order
+from one analysis — and that analysis is nearly the whole cost of a query, so the saving is large:
 
 ```sh
 kama query <file> --def 24:9 --type 24:9 --refs 24:9   # one analysis, three answers
 ```
 
 Each answer is preceded by a `## <question>` line (under `--json`, each record carries an `ask` echo).
-A lone question prints exactly what it always did.
 
-Reach for `--search` first. It is the only mode that takes a name rather than a cursor position, so
-it is usually the cheapest way in. **Never invent a function signature** — `--search` to find it,
-then `--complete` or `--type` to read its real parameter names.
+Reach for `--search` first: it alone takes a name rather than a cursor position, so it is usually the cheapest way in.
+**Never invent a function signature** — `--search` to find it, then `--complete` or `--type` to read its real parameter names.
 
 ## A name with `k_` or `kama_` in it came out of the C
 
-kama lowers to C, so every name it owns reaches C in a prefixed register and a generic carries its
-arguments mangled into the name. You only ever see one by reading the generated C, a C compiler's error,
-or a crash log — a diagnostic, a hover and a `kama query` answer all show the name as written. Do not
-try to unpick it by hand, and do not grep the source for it; ask:
+kama lowers to C, so every name it owns reaches C in a prefixed register and a generic carries its arguments mangled into
+the name. You only ever see one in the generated C, a C compiler's error or a crash log — a diagnostic, a hover and a
+`kama query` answer all show the name as written. Do not unpick it by hand or grep the source for it; ask:
 
 ```sh
-kama demangle <file> -- k_Fapp__Pair_int32__make   # -> Pair<int32>::make
+kama demangle <file> -- kF_app__Pair__kama_of__int32__kama_end__make   # -> Pair<int32>::make
 ```
 
-Names are rewritten in place, so paste the whole error line, not just the identifier. With no `--` it
-reads a line per line from stdin until EOF.
+Names are rewritten in place, so paste the whole error line. With no `--` it reads stdin until EOF.
 
 ## Verify with `kama check`, then `kama build`
 
@@ -64,13 +58,13 @@ reads a line per line from stdin until EOF.
 kama check kama.json   # fast: names, ownership, and type errors by kind and width — no C compiler
 kama build kama.json   # compiles and links, so it also reports what only the C compiler sees
 kama run kama.json     # build the manifest entry and run it
+kama test kama.json    # build and run every `@test` function, each in a process of its own (--filter <text>, --json)
 ```
 
 Name the `kama.json`: a `.kama` operand is a loose build that reads no manifest, so project imports fail.
-`kama check` is the one command that also looks at code THIS build leaves out: it analyzes whatever
-further configurations your `@compileFor` gates need, so a wasm-only or release-only file cannot rot
-unnoticed, and tags anything it finds with the flags that reproduce it (`[--target WASM]`). Pass a
-configuration flag (`--target`, `--release`, `--define`…) to check exactly that one instead.
+`kama check` is the one command that also looks at code THIS build leaves out: it analyzes whatever further configurations
+your `@compileFor` gates need, so a wasm-only or release-only file cannot rot unnoticed, and tags anything it finds with
+the flags that reproduce it (`[--target WASM]`). Pass a configuration flag (`--release`, `--define`…) to check that one alone.
 
 `kama check` runs name resolution, named-argument matching, ownership/move analysis, and type checking
 **by kind** — a value is a number, a `bool`, a `string`, or a type value, and crossing between two of
@@ -80,18 +74,16 @@ them (`int32 x = "oops";`) is rejected — wherever a value crosses into a desti
 error and wants `cast<int8>(big)`. That covers every crossing, not just narrowing — widening
 (`int64 a = someInt32`), a signedness flip and int/float are all conversions and all want a `cast`.
 
-The same rule applies **between an operator's two operands**, comparisons included: `int32 + uint8` does
-not compile, and neither does `i < n` with an `int32` counter against an `isize` length — the commonest
-shape to get wrong. **Declare the counter `isize` and no cast is needed** (`isize i = 0; while (i < xs.length())`);
-reach for `cast<int32>(…)` only where the value genuinely leaves the size domain, such as `main`'s exit
-code. A **shift** is the exception: its right operand is a count, so `x << someInt32` on an `int64` is fine.
+The same rule applies **between an operator's two operands**, comparisons included: `int32 + uint8` does not compile, and
+neither does `i < n` with an `int32` counter against an `isize` length, the commonest shape to get wrong. **Declare the
+counter `isize` and no cast is needed**; reach for a `cast` only where the value genuinely leaves the size domain: `main`'s exit
+status is a `cast<uint8>(…)`. A **shift** is the exception: its right operand is a count, so `x << someInt32` is fine.
 
 **`isize` is the size type.** Every `length()`/`count()`, every index and every `operator[]` is an `isize`
-(`ptrdiff_t`) — `string`, `View`, `Fixed` and every collection alike. `usize` (`size_t`) is reserved for
-crossing into C: `sizeof`, an allocation size, an `extern fn` mirroring a `size_t`. They are the only two
-platform-varying types, which is why a crossing to a fixed width (`cast<int32>(xs.length())`) is a real
-narrowing on a 64-bit host. Bare `int`, `uint`, `double` and `float` are **not** kama types — write
-`int32`/`isize` and `float64`/`float32`.
+(`ptrdiff_t`) — `string`, `View`, `Fixed` and every collection alike. `usize` (`size_t`) is reserved for crossing into C:
+`sizeof`, an allocation size, an `extern fn` mirroring a `size_t`. Only these two vary by platform, so a crossing to a
+fixed width (`cast<int32>(xs.length())`) is a real narrowing on a 64-bit host. Bare `int`, `uint`, `double` and `float` are
+**not** kama types — write `int32`/`isize` and `float64`/`float32`.
 
 A **literal** is typed by its destination — or the other operand: `int8 a = 100;`, `float32 f = 3;`, `int8 a = 2 + 3;`
 and, on a `float32 x`, `x == 0.319` (a float32 compare) are fine; a constant that does not fit its destination
@@ -114,22 +106,21 @@ the fix is usually a wider destination.
 
 ## Rules an LLM trained on C#, Rust, TypeScript or Go will get wrong
 
-These are the ones that actually cost time. kama is deliberately stricter; the strictness is the
-feature.
+These are the ones that actually cost time. kama is deliberately stricter; the strictness is the feature.
 
 - **Every call uses named arguments.** `add(a: 1, b: 2)`, never `add(1, 2)`. There are no positional
   calls, which is why kama needs no function overloading.
-- **Bind intermediates to a local.** An interpolation hole takes an identifier with member/index
-  accessors and nothing else, so `"${a.length()}"` is a lexical error — bind the call first. And a
-  GENERIC function infers from *named locals*, not from a nested call: with `fn R showIt<T>(T x)`,
-  `showIt(x: Leaf.make(n: 7))` cannot infer `T`, while a `Leaf l = Leaf.make(n: 7);` one line up
-  makes it work. (A non-generic call nests freely — this is about inference, not about nesting.)
-- **`match`, never `switch`.** `switch` does not exist. `match` is exhaustive and produces a value.
+- **Bind intermediates to a local in an interpolation.** A hole takes an identifier with member/index
+  accessors and nothing else, so `"${a.length()}"` is a lexical error — bind the call first. (A generic
+  call is not limited that way: it infers `T` from a local, a field — `this.yaw` too — an element, or a
+  nested call such as `showIt(x: Leaf.make(n: 7))`. Where nothing says the type, write it:
+  `showIt::<Leaf>(…)`.)
+- **`match`, never `switch`.** `match` is exhaustive and yields a value; an `@nonExhaustive` enum (std's error kinds) also needs `case _:` outside its package.
 - **No `null`, no exceptions.** Absence is `Optional<T>`, failure is `Result<T, E>`; `== null` on a
   safe type is a compile error. A **constructor may fail** — the return type goes between `ctor` and
   the name: `public ctor Result<Buffer, SizeError> create(int32 size)`, and an infallible ctor returns
   the bare type. Do NOT write a `static fn` returning its own type; that is rejected as a disguised
-  constructor. `null` exists only for `UnsafePtr<T>` / `UnsafeConstPtr<T>` at the FFI boundary.
+  constructor. `null` exists only for `UnsafePtr<T>` / `UnsafePtr<const T>` at the FFI boundary.
 - **A `type resource`'s fields are always private.** Expose behavior, not state. (A `type value`
   owns nothing, so its fields may be public.)
 - **`.` constructs, `::` resolves scope.** `Box.make(v: 10)` builds; `Plain::tag()` is a static.
@@ -143,7 +134,16 @@ feature.
   (`@field(name: "wire")`, `@field(id: 3)`) — the name defaults to the property name, the id to the
   declaration index — and the backend keeps whichever it addresses by, so one marked type works with every
   backend. `@deprecated` on a field means read when present, never written.
+- **A test is a function marked `@test`**, beside the code it tests: `@test fn void adds() { assert(cond: add(a: 1, b: 2) == 3, msg: ""); }`.
+  No build holds one, nothing lists them, and a failed `assert` prints both sides, so do not write a `main`, a tally or an
+  `assertEq`. A file only the tests use opens with `file @compileFor(KAMA_TEST);`. `@test(refused: "text")` passes when the
+  compiler refuses the function with that text; `@testFixture` makes a value for a test.
 - **Integer overflow traps** in debug rather than wrapping; `std::num`'s `wrapping*` are the opt-in.
+- **Data parallelism is `parallel_for`, not a thread per item.** `parallel_for (ref T e in xs, chunks: cpuCount()) { … }`
+  runs its chunks on one job pool sized to the machine, its closing brace the barrier; `chunks:` is always written, and
+  `View<T> part` in place of `ref T e` runs the body once per chunk. Tasks that differ are `scope { spawn job
+  f(a: ref w.ai); … }`, on the same pool; a recursion hands a child one half of `v.splitAt(index: m)`.
+  A chunk or a job may read a file or print, but may not wait on another task (a channel, a join, `Atomic.wait`) nor touch a module `static`.
 - **A module is a FOLDER, and a file says nothing about which one it is in.** There is no `namespace`
   declaration — a file's module is its directory under the source root, and `kama.json`'s `modules` map
   is what gives that directory a name. A folder with no entry there is not a module: its files belong to
@@ -160,13 +160,13 @@ feature.
   A name you neither declare nor import is not in scope, even if the file next door is in the same folder.
 - **`export { A, B };` is its own declaration**, near the top of the file — not a modifier you put in
   front of `type`. Without it the type is invisible outside this file even though it compiles.
-- **Every C keyword is reserved** — `out`, `short`, `long`, `signed`, `register`, … cannot name a
-  binding, because kama lowers to C. The message names the word; pick another.
+- **kama's keywords are reserved, and so is every C keyword** — `base`, `in`, `as`, `new`, `long`, … cannot
+  name a binding; nine CAN: `copy`, `give`, `truncate`, `spawn`, `out`, `when`, `type`, `slot`, `file`.
 - **A `ref`-returning method call cannot feed a `ref` parameter** — a call result is a temporary and
   its mutation would be lost. A **`const ref` parameter takes one fine**, so a reader's signature is the
   usual fix (`hash(of: const ref …)` fed by `pair.secretKey()`); only a MUTATING callee needs the owner
   passed by `ref` instead, or a value copied out to a local first.
-- **A read-only buffer reaches C as `UnsafeConstPtr<T>`** — the read-only raw pointer, C's `T const*`.
+- **A read-only buffer reaches C as `UnsafePtr<const T>`** — the read-only raw pointer, C's `T const*`.
   `dataPtr()` is `const fn` and returns one (`dataPtrMut()` is the writable half), `cstr()` is
   read-only, and `addr(of:)` on a const root hands one back. So an FFI wrapper that only reads takes
   `const ref` all the way down, and const-correctness survives the crossing.
@@ -194,7 +194,7 @@ In descending order of authority. Prefer running the compiler over reading any o
 - The language reference and full spec: <https://kama-lang.org>
 - `kama.json` — this project's manifest: dependencies, build flags, targets, toolchain pin.
 - `AGENTS.package.md`, when present — the package half for a library that will be published: the
-  manifest floor, `tests/` as one program, vendoring a C library, the C seam, publishing.
+  manifest floor, its tests, vendoring a C library, the C seam, publishing.
 - `<https://kama-lang.org/llms.txt>` — the machine-readable index of all of the above.
 
 If a doc and the compiler disagree, the compiler is right and the doc is a bug worth reporting.

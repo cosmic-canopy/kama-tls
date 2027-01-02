@@ -2,7 +2,7 @@
 // tools/gen-certs.sh gives them (server: SAN DNS:localhost, IP:127.0.0.1, IP:::1, CN localhost; wronghost: SAN
 // DNS:wrong.example, CN wrong.example; client: no SAN, CN tls-client), and a DER is checked against the PEM's own
 // base64, decoded by the test rather than the code under test.
-import { std::io::IoError, std::collections::DynamicArray, std::collections::ConstView, std::fs::readText,
+import { std::io::IoError, std::collections::DynamicArray, std::collections::View, std::fs::readText,
          std::encoding::utf8::decode as utf8Decode, std::encoding::utf8::Utf8Error,
          tls::Certificate, tls::CertificateNames, tls::NameKind, tls::TlsConfig, tls::TlsError, tls::Verify,
          tls_tests::check, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,

@@ -4,6 +4,15 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [SemVer](https://semver.org/). In 0.x, a minor bump may break.
 
+## [Unreleased]
+
+Needs **kama ≥ 0.10.0**. What is negotiated and what verifies are the same.
+
+### Changed
+- **Read-only types are spelled as kama spells them now**: a parameter that was a `ConstView<uint8>` is a `View<const uint8>`. kama
+  has dropped the old name, so 0.2.3 and earlier do not build on it, and this version does not build on a compiler from before. A
+  call stays as it is. A program that names the type itself changes the name in the same way.
+
 ## [0.2.3] — 2026-12-28
 
 Needs **kama ≥ 0.9.1073**, as 0.2.2 does. The API is the same, and so is what is negotiated and what verifies.

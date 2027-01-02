@@ -8,7 +8,7 @@ export { macosTests };
 @compileFor(OS_MACOS)
 extern "macos_roots.h";
 @compileFor(OS_MACOS)
-extern fn int32 ktls_test_mac_verdict(UnsafeConstPtr<uint8> der, usize len, int32 user, int32 admin, int32 system);
+extern fn int32 ktls_test_mac_verdict(UnsafePtr<const uint8> der, usize len, int32 user, int32 admin, int32 system);
 @compileFor(OS_MACOS)
 extern fn int32 ktls_test_mac_system_roots();
 

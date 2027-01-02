@@ -21,10 +21,10 @@ export { TlsError, TlsVersion, Verify, Revocation, Progress, ready, version, err
 
 extern "ktls.h";
 extern fn int32 ktls_init();
-extern fn UnsafeConstPtr<uint8> ktls_version();
-extern fn usize ktls_strlen(UnsafeConstPtr<uint8> s);
+extern fn UnsafePtr<const uint8> ktls_version();
+extern fn usize ktls_strlen(UnsafePtr<const uint8> s);
 extern fn usize ktls_error_text(int32 code, UnsafePtr<uint8> buf, usize cap);
-extern fn string kama_string_from_raw(UnsafeConstPtr<uint8> src, isize start, isize len);
+extern fn string kama_string_from_raw(UnsafePtr<const uint8> src, isize start, isize len);
 
 // Everything that can go wrong in this package, as data. Each variant that came from Mbed TLS keeps its
 // error code and its text, so a log line says what happened without a lookup.
@@ -140,7 +140,7 @@ unsafe fn Result<Unit, TlsError> ready() {
 
 // The Mbed TLS version this package was built with, e.g. "4.1.2".
 unsafe fn string version() {
-    UnsafeConstPtr<uint8> v = ktls_version();
+    UnsafePtr<const uint8> v = ktls_version();
     return kama_string_from_raw(src: v, start: 0, len: cast<isize>(ktls_strlen(s: v)));
 }
 

@@ -1,13 +1,13 @@
 // What a session may negotiate: the lists of cipher suites, groups and signature algorithms, read off the wire from a
 // ClientHello, by default and narrowed; whose order decides; and what a configuration does when its lists leave a
 // protocol version nothing to use. A raw Mbed TLS client (tests/csrc/raw_client.c) offers what ktls does not have.
-import { std::collections::DynamicArray, std::collections::ConstView,
+import { std::collections::DynamicArray, std::collections::View,
          tls::TlsConfig, tls::TlsError, tls::Verify, tls::TlsVersion, tls::CipherSuite, tls::NamedGroup, tls::SignatureScheme,
          tls::errorText, tls::BADCERT_BAD_KEY,
          tls_tests::check, tls_tests::fail, tls_tests::certPath, tls_tests::serverConfig, tls_tests::clientConfig, tls_tests::connect,
          tls_tests::drive, tls_tests::completed, tls_tests::describe, tls_tests::Session, tls_tests::Outcome, tls_tests::codeOf,
          tls_tests::pemBody, tls_tests::sameBytes, tls_tests::clientHello, tls_tests::extensionBody, tls_tests::be16,
-         std::io::IoError, std::collections::View, tls::TlsStream, tls::Progress, tls_tests::PipeEnd, tls_tests::pipePair,
+         std::io::IoError, tls::TlsStream, tls::Progress, tls_tests::PipeEnd, tls_tests::pipePair,
          tls_tests::withTickets, tls_tests::mustSession, tls_tests::resume, tls_tests::isResumed, tls_tests::told, tls_tests::Resume };
 export { algorithmsTests };
 
@@ -15,7 +15,7 @@ extern "ktls.h";
 extern fn int32 ktls_aes_fast();
 extern fn usize ktls_suite_order(int32 aes_fast, UnsafePtr<uint16> buf, usize cap);
 extern "raw_client.h";
-extern fn int32 ktls_test_raw_offer(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key, int32 tls13, UnsafeConstPtr<uint16> suites,
+extern fn int32 ktls_test_raw_offer(UnsafePtr<const cchar> cert, UnsafePtr<const cchar> key, int32 tls13, UnsafePtr<const uint16> suites,
                                     usize n, int32 group);
 extern fn int32 ktls_test_raw_refusals();
 

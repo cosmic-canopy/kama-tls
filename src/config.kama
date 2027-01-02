@@ -1,4 +1,4 @@
-import { core::env::env, std::fs::exists, std::fs::readDir, std::io::IoError, std::collections::ConstView,
+import { core::env::env, std::fs::exists, std::fs::readDir, std::io::IoError, std::collections::View,
          std::collections::DynamicArray, std::time::Duration, tls::TlsError, tls::TlsVersion, tls::Verify, tls::Revocation,
          tls::CipherSuite, tls::NamedGroup, tls::SignatureScheme, tls::errorText, tls::ready };
 export { TlsConfig };
@@ -19,26 +19,26 @@ extern fn UnsafePtr ktls_config_new(int32 server);
 extern fn void ktls_config_retain(UnsafePtr c);
 extern fn void ktls_config_release(UnsafePtr c);
 extern fn int32 ktls_config_verify(UnsafePtr c, int32 mode);
-extern fn int32 ktls_config_trust_file(UnsafePtr c, UnsafeConstPtr<cchar> path);
-extern fn int32 ktls_config_trust_pem(UnsafePtr c, UnsafeConstPtr<uint8> pem, usize len);
-extern fn int32 ktls_config_identity_files(UnsafePtr c, UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key,
-                                           UnsafeConstPtr<cchar> password);
-extern fn int32 ktls_config_identity_pem(UnsafePtr c, UnsafeConstPtr<uint8> cert, usize cert_len,
-                                         UnsafeConstPtr<uint8> key, usize key_len,
-                                         UnsafeConstPtr<uint8> password, usize password_len);
-extern fn int32 ktls_config_certificate_chain(UnsafePtr c, UnsafeConstPtr<uint8> data, usize len);
-extern fn int32 ktls_config_private_key(UnsafePtr c, UnsafeConstPtr<uint8> data, usize len, UnsafeConstPtr<uint8> password,
+extern fn int32 ktls_config_trust_file(UnsafePtr c, UnsafePtr<const cchar> path);
+extern fn int32 ktls_config_trust_pem(UnsafePtr c, UnsafePtr<const uint8> pem, usize len);
+extern fn int32 ktls_config_identity_files(UnsafePtr c, UnsafePtr<const cchar> cert, UnsafePtr<const cchar> key,
+                                           UnsafePtr<const cchar> password);
+extern fn int32 ktls_config_identity_pem(UnsafePtr c, UnsafePtr<const uint8> cert, usize cert_len,
+                                         UnsafePtr<const uint8> key, usize key_len,
+                                         UnsafePtr<const uint8> password, usize password_len);
+extern fn int32 ktls_config_certificate_chain(UnsafePtr c, UnsafePtr<const uint8> data, usize len);
+extern fn int32 ktls_config_private_key(UnsafePtr c, UnsafePtr<const uint8> data, usize len, UnsafePtr<const uint8> password,
                                         usize password_len);
-extern fn int32 ktls_config_alpn(UnsafePtr c, UnsafeConstPtr<uint8> protocol, usize len);
+extern fn int32 ktls_config_alpn(UnsafePtr c, UnsafePtr<const uint8> protocol, usize len);
 extern fn int32 ktls_config_cn_fallback(UnsafePtr c, int32 on);
 extern fn int32 ktls_config_versions(UnsafePtr c, int32 min, int32 max);
-extern fn int32 ktls_config_suites(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
-extern fn int32 ktls_config_groups(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
-extern fn int32 ktls_config_sig_algs(UnsafePtr c, UnsafeConstPtr<uint16> only, usize n);
+extern fn int32 ktls_config_suites(UnsafePtr c, UnsafePtr<const uint16> only, usize n);
+extern fn int32 ktls_config_groups(UnsafePtr c, UnsafePtr<const uint16> only, usize n);
+extern fn int32 ktls_config_sig_algs(UnsafePtr c, UnsafePtr<const uint16> only, usize n);
 extern fn int32 ktls_config_session_tickets(UnsafePtr c, int64 seconds);
 extern fn int32 ktls_config_trust_count(UnsafePtr c);
-extern fn int32 ktls_config_crl_file(UnsafePtr c, UnsafeConstPtr<cchar> path);
-extern fn int32 ktls_config_crl_pem(UnsafePtr c, UnsafeConstPtr<uint8> data, usize len);
+extern fn int32 ktls_config_crl_file(UnsafePtr c, UnsafePtr<const cchar> path);
+extern fn int32 ktls_config_crl_pem(UnsafePtr c, UnsafePtr<const uint8> data, usize len);
 extern fn int32 ktls_config_crl_complete(UnsafePtr c, int32 on);
 @compileFor(OS_WINDOWS)
 extern fn int32 ktls_config_trust_windows(UnsafePtr c);
@@ -108,7 +108,7 @@ fn bool hashedCrlName(const ref string name) {
     return true;
 }
 
-unsafe fn int32 alpnOf(UnsafePtr c, ConstView<uint8> name) {
+unsafe fn int32 alpnOf(UnsafePtr c, View<const uint8> name) {
     return ktls_config_alpn(c: c, protocol: name.dataPtr(), len: cast<usize>(name.length()));
 }
 
@@ -189,7 +189,7 @@ type resource TlsConfig implements Sendable {
     }
 
     // Trust the CA certificates in PEM text already in memory.
-    public unsafe fn Result<Unit, TlsError> trustPem(ConstView<uint8> pem) {
+    public unsafe fn Result<Unit, TlsError> trustPem(View<const uint8> pem) {
         return checked(rc: ktls_config_trust_pem(c: this.handle, pem: pem.dataPtr(), len: cast<usize>(pem.length())));
     }
 
@@ -232,14 +232,14 @@ type resource TlsConfig implements Sendable {
     // This side's certificate chain, PEM or DER: the first certificate is this side's, the rest its chain. The
     // first step of an identity, so a failure here is the certificate's; `privateKey` is the second. A client holds
     // one identity; a server may add more (see `server()`), but not while a chain is still waiting for its key.
-    public unsafe fn Result<Unit, TlsError> certificateChain(ConstView<uint8> bytes) {
+    public unsafe fn Result<Unit, TlsError> certificateChain(View<const uint8> bytes) {
         return checked(rc: ktls_config_certificate_chain(c: this.handle, data: bytes.dataPtr(), len: cast<usize>(bytes.length())));
     }
 
     // The private key for the chain `certificateChain` loaded, PEM or DER, decrypted with `password` when it is not
     // empty. It must pair with the chain's first certificate: a key that does not is a `Config` error with code
     // -8. Only then does the configuration have an identity.
-    public unsafe fn Result<Unit, TlsError> privateKey(ConstView<uint8> bytes, ConstView<uint8> password) {
+    public unsafe fn Result<Unit, TlsError> privateKey(View<const uint8> bytes, View<const uint8> password) {
         return checked(rc: ktls_config_private_key(c: this.handle, data: bytes.dataPtr(), len: cast<usize>(bytes.length()),
                                                    password: password.dataPtr(), password_len: cast<usize>(password.length())));
     }
@@ -254,8 +254,8 @@ type resource TlsConfig implements Sendable {
     }
 
     // This side's certificate chain and private key, from PEM text already in memory.
-    public unsafe fn Result<Unit, TlsError> identityPem(ConstView<uint8> certificate, ConstView<uint8> key,
-                                                        ConstView<uint8> password) {
+    public unsafe fn Result<Unit, TlsError> identityPem(View<const uint8> certificate, View<const uint8> key,
+                                                        View<const uint8> password) {
         return checked(rc: ktls_config_identity_pem(c: this.handle,
             cert: certificate.dataPtr(), cert_len: cast<usize>(certificate.length()),
             key: key.dataPtr(), key_len: cast<usize>(key.length()),
@@ -292,7 +292,7 @@ type resource TlsConfig implements Sendable {
     // For this and the two setters below: naming none is code -5, and a second call replaces the first. A protocol
     // version is not offered when what is left cannot serve it, such as TLS 1.3 with no TLS 1.3 suite. If that leaves
     // no version at all, making a session answers code -10.
-    public unsafe fn Result<Unit, TlsError> cipherSuites(ConstView<CipherSuite> only) {
+    public unsafe fn Result<Unit, TlsError> cipherSuites(View<const CipherSuite> only) {
         DynamicArray<uint16> ids = DynamicArray.withCapacity(capacity: only.length());
         foreach (CipherSuite s in only) { ids.add(item: cast<uint16>(s)); }
         return checked(rc: ktls_config_suites(c: this.handle, only: ids.view().dataPtr(), n: cast<usize>(ids.length())));
@@ -302,7 +302,7 @@ type resource TlsConfig implements Sendable {
     // allowed, else for the first allowed of P-256, P-384, X448 and P-521; a server that wants another of them asks for
     // it, at the cost of a round trip. Under TLS 1.2 this also limits the curve of the peer's certificate: without
     // `Secp256r1`, a P-256 certificate is refused there.
-    public unsafe fn Result<Unit, TlsError> groups(ConstView<NamedGroup> only) {
+    public unsafe fn Result<Unit, TlsError> groups(View<const NamedGroup> only) {
         DynamicArray<uint16> ids = DynamicArray.withCapacity(capacity: only.length());
         foreach (NamedGroup g in only) { ids.add(item: cast<uint16>(g)); }
         return checked(rc: ktls_config_groups(c: this.handle, only: ids.view().dataPtr(), n: cast<usize>(ids.length())));
@@ -317,7 +317,7 @@ type resource TlsConfig implements Sendable {
     // the others. A client whose list does not allow that fails the handshake with code -11, when the server asks for a
     // certificate. A server that asks for one has to allow SHA-256 or SHA-384 for TLS 1.2 to be offered, and is best
     // left both.
-    public unsafe fn Result<Unit, TlsError> signatureAlgorithms(ConstView<SignatureScheme> only) {
+    public unsafe fn Result<Unit, TlsError> signatureAlgorithms(View<const SignatureScheme> only) {
         DynamicArray<uint16> ids = DynamicArray.withCapacity(capacity: only.length());
         foreach (SignatureScheme s in only) { ids.add(item: cast<uint16>(s)); }
         return checked(rc: ktls_config_sig_algs(c: this.handle, only: ids.view().dataPtr(), n: cast<usize>(ids.length())));
@@ -352,7 +352,7 @@ type resource TlsConfig implements Sendable {
     }
 
     // The same, for CRLs already in memory, PEM or DER.
-    public unsafe fn Result<Unit, TlsError> revocationPem(ConstView<uint8> crl) {
+    public unsafe fn Result<Unit, TlsError> revocationPem(View<const uint8> crl) {
         return checked(rc: ktls_config_crl_pem(c: this.handle, data: crl.dataPtr(), len: cast<usize>(crl.length())));
     }
 

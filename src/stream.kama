@@ -1,4 +1,4 @@
-import { std::io::IoError, std::io::IoErrorKind, std::io::Reader, std::io::Writer, std::net::ReliableStream, std::collections::View, std::collections::ConstView,
+import { std::io::IoError, std::io::IoErrorKind, std::io::Reader, std::io::Writer, std::net::ReliableStream, std::collections::View,
          std::collections::FixedArray, std::collections::DynamicArray,
          tls::TlsError, tls::TlsConfig, tls::TlsVersion, tls::Progress, tls::errorText, tls::CertificateNames, tls::TlsSession };
 export { TlsStream };
@@ -22,17 +22,17 @@ export { TlsStream };
 // blocks in the transport costs one buffer (CHUNK) more.
 
 extern "ktls.h";
-extern fn UnsafePtr ktls_session_new(UnsafePtr c, UnsafeConstPtr<cchar> server_name, UnsafePtr<int32> err);
+extern fn UnsafePtr ktls_session_new(UnsafePtr c, UnsafePtr<const cchar> server_name, UnsafePtr<int32> err);
 extern fn void ktls_session_free(UnsafePtr s);
 extern fn UnsafePtr<uint8> ktls_in_room(UnsafePtr s, usize n);
 extern fn int32 ktls_in_added(UnsafePtr s, usize n);
 extern fn void ktls_feed_eof(UnsafePtr s);
 extern fn usize ktls_out_pending(UnsafePtr s);
-extern fn UnsafeConstPtr<uint8> ktls_out_data(UnsafePtr s);
+extern fn UnsafePtr<const uint8> ktls_out_data(UnsafePtr s);
 extern fn void ktls_out_consume(UnsafePtr s, usize n);
 extern fn int32 ktls_handshake(UnsafePtr s);
 extern fn int32 ktls_read(UnsafePtr s, UnsafePtr<uint8> buf, usize cap);
-extern fn int32 ktls_write(UnsafePtr s, UnsafeConstPtr<uint8> buf, usize len);
+extern fn int32 ktls_write(UnsafePtr s, UnsafePtr<const uint8> buf, usize len);
 extern fn int32 ktls_close_notify(UnsafePtr s);
 extern fn uint32 ktls_verify_flags(UnsafePtr s);
 extern fn usize ktls_verify_text(uint32 flags, UnsafePtr<uint8> buf, usize cap);
@@ -55,7 +55,7 @@ extern fn usize ktls_sni(UnsafePtr s, UnsafePtr<uint8> buf, usize cap);
 extern fn UnsafePtr ktls_ticket_take(UnsafePtr s);
 extern fn int32 ktls_session_resume_with(UnsafePtr s, UnsafePtr t);
 extern fn int32 ktls_resumed(UnsafePtr s);
-extern fn string kama_string_from_raw(UnsafeConstPtr<uint8> src, isize start, isize len);
+extern fn string kama_string_from_raw(UnsafePtr<const uint8> src, isize start, isize len);
 
 // The engine's own answers (csrc/ktls.h) and the one Mbed TLS code this file tells apart, each pinned by a
 // _Static_assert in csrc/ktls.c.
@@ -77,10 +77,10 @@ type value Incoming implements ViewableMut<View<uint8>> {
     public unsafe ctor make(UnsafePtr<uint8> at, isize size) { this.at = at; this.size = size; }
     public unsafe fn View<uint8> viewMut() { return View::<uint8>.over(at: this.at, count: this.size); }
 }
-type value Outgoing implements Viewable<ConstView<uint8>> {
-    UnsafeConstPtr<uint8> at; isize size;
-    public unsafe ctor make(UnsafeConstPtr<uint8> at, isize size) { this.at = at; this.size = size; }
-    public unsafe const fn ConstView<uint8> view() { return ConstView::<uint8>.over(at: this.at, count: this.size); }
+type value Outgoing implements Viewable<View<const uint8>> {
+    UnsafePtr<const uint8> at; isize size;
+    public unsafe ctor make(UnsafePtr<const uint8> at, isize size) { this.at = at; this.size = size; }
+    public unsafe const fn View<const uint8> view() { return View::<const uint8>.over(at: this.at, count: this.size); }
 }
 
 fn bool isWouldBlock(const ref IoError e) { return match (e.kind()) { case WouldBlock: true; case _: false; }; }
@@ -194,7 +194,7 @@ type resource TlsStream<S: ReliableStream> implements ReliableStream, Reader, Wr
     // `Writer`: encrypt and send. Answers how many plaintext bytes were taken — at most one record's worth,
     // so loop (or use `std::io::writeAll`). Over a non-blocking transport the ciphertext may not all have gone
     // yet; `flush()` sends the rest.
-    public unsafe fn Result<isize, IoError> write(ConstView<uint8> bytes) {
+    public unsafe fn Result<isize, IoError> write(View<const uint8> bytes) {
         if (bytes.length() == 0) { return Result::Ok(value: 0); }
         Result<Unit, IoError> up = this.ensureHandshake();
         match (up) { case Ok(value: u): { } case Err(error: e): { return Result::Err(error: e); } };

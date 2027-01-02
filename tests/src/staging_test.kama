@@ -2,7 +2,7 @@
 // server's memory follows the connections that are moving bytes, not the ones that are open.
 // Every case runs under TLS 1.2 and TLS 1.3, over std's in-memory pair, whose capacity says how much of a record arrives.
 import { std::io::IoError, std::io::IoErrorKind, std::net::ReliableStream, std::net::MemoryStream, std::net::MemoryStreamPair,
-         std::net::MemoryStreamEnds, std::collections::View, std::collections::ConstView, std::collections::FixedArray,
+         std::net::MemoryStreamEnds, std::collections::View, std::collections::FixedArray,
          std::collections::DynamicArray,
          tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::TlsVersion, tls::Verify, tls::Progress,
          tls_tests::check, tls_tests::fail, tls_tests::serverConfig, tls_tests::clientConfig };
@@ -32,7 +32,7 @@ type resource Watched implements ReliableStream {
         if (this.session != null) { this.atRead = cast<isize>(ktls_staging(s: this.session)); }
         return this.inner.read(into: into);
     }
-    public fn Result<isize, IoError> write(ConstView<uint8> bytes) { return this.inner.write(bytes: bytes); }
+    public fn Result<isize, IoError> write(View<const uint8> bytes) { return this.inner.write(bytes: bytes); }
     public fn Result<Unit, IoError> flush() { return this.inner.flush(); }
     public fn Result<Unit, IoError> setNonBlocking(bool on) { return this.inner.setNonBlocking(on: on); }
 }
@@ -113,7 +113,7 @@ fn DynamicArray<uint8> pattern(isize n) {
 }
 
 // One write: the bytes taken, or -1.
-fn isize wrote(ref TlsStream<Watched> t, ConstView<uint8> bytes) {
+fn isize wrote(ref TlsStream<Watched> t, View<const uint8> bytes) {
     Result<isize, IoError> w = t.write(bytes: bytes);
     return match (w) { case Ok(value: n): n; case Err(error: e): -1; };
 }

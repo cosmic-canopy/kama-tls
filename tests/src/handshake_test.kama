@@ -2,7 +2,7 @@
 // (its directory arrives as KTLS_TEST_CERTS, set by tools/test.sh). Every expectation about a certificate is
 // one the openssl CLI agrees with: the files are made by it, and their DER is read back here independently.
 import { core::println, core::env::env, std::io::IoError, std::io::writeAll, std::collections::DynamicArray,
-         std::collections::FixedArray, std::collections::ConstView, std::fs::readText, std::encoding::base64::decode as b64decode,
+         std::collections::FixedArray, std::collections::View, std::fs::readText, std::encoding::base64::decode as b64decode,
          std::encoding::base64::DecodeError, std::digest::sha256::sha256,
          tls::TlsConfig, tls::TlsStream, tls::TlsError, tls::Verify, tls::TlsVersion, tls::Progress,
          tls::BADCERT_EXPIRED, tls::BADCERT_NAME_MISMATCH, tls::BADCERT_NOT_TRUSTED,

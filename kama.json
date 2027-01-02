@@ -6,7 +6,7 @@
   "repository": "https://github.com/cosmic-canopy/kama-tls",
   "keywords": ["ssl", "mbedtls", "x509", "crypto", "networking"],
   "kind": "library",
-  "kama": ">=0.9.1073",
+  "kama": ">=0.10.0",
   "publish": {
     "exclude": [
       ".claude/", ".github/", "tools/", "docs/",

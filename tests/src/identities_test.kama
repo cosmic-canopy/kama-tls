@@ -10,8 +10,8 @@ import { std::io::IoError, std::collections::DynamicArray, std::fs::readFile,
 export { identitiesTests, add };
 
 extern "raw_client.h";
-extern fn int32 ktls_test_raw_sni(UnsafeConstPtr<cchar> cert, UnsafeConstPtr<cchar> key, UnsafeConstPtr<cchar> cert2,
-                                  UnsafeConstPtr<cchar> key2, UnsafeConstPtr<cchar> name);
+extern fn int32 ktls_test_raw_sni(UnsafePtr<const cchar> cert, UnsafePtr<const cchar> key, UnsafePtr<const cchar> cert2,
+                                  UnsafePtr<const cchar> key2, UnsafePtr<const cchar> name);
 
 // `name`.crt and `name`.key as one more identity: 0, or the configuration's error code.
 fn int32 add(ref TlsConfig c, const ref string name) {
