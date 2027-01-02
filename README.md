@@ -6,7 +6,7 @@ or an in-memory pipe — and it is itself a `ReliableStream`, so a protocol writ
 over TLS unchanged.
 
 ```sh
-kama pkg add kama.json @kama/tls --version ^0.2.0     # from the official registry, registry.kama-lang.org
+kama pkg add kama.json @kama/tls --version ^0.3.0     # from the official registry, registry.kama-lang.org
 ```
 
 Needs **kama ≥ 0.10.0** — declared as `"kama": ">=0.10.0"` in the manifest, so an older compiler is refused by

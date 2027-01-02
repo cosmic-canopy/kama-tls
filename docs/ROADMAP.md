@@ -1,21 +1,18 @@
 # Roadmap
 
-**Start here (2026-12-28).** 0.2.3 is the published version (2026-12-28, tag `v0.2.3`). The order of what comes next:
+**Start here (2027-01-02).** 0.3.0 is the published version (2027-01-02, tag `v0.3.0`). The order of what comes next:
 
-1. **0.2.3 is published.** Every CI job passed on its code: on `05d12ce` four of the five, and the macOS one, with the real
-   Keychain, on `792ad6b`, which differs only in what the package leaves out (on `05d12ce` GitHub gave it no runner). The gate
-   passed on kama 0.9.1331's release and on 0.9.1073. Its CHANGELOG heading is dated, and the tag is on the published commit.
-2. **The sources follow kama's `View<const T>`, in no version yet.** kama 0.10.0 is the first release with it and `UnsafePtr<const T>`, and
-   it refuses `ConstView<T>` and `UnsafeConstPtr<T>`, so 0.2.3 does not build on it. The floor and CI's pin are 0.10.0. `@kama/nats` on
-   0.10.0 wants a version with this.
-3. **Planning S-29** (Medium: a handshake message over about 16 KB fails, in both directions). "Planning S-29", below, has what is
+1. **0.3.0 is published.** It is 0.2.3 with its read-only types spelled as kama 0.10.0 spells them, `View<const T>` and
+   `UnsafePtr<const T>`. That kama refuses the old names, `ConstView<T>` and `UnsafeConstPtr<T>`, so 0.2.3 does not build on it, and no
+   older one reads the new. The floor and CI's pin are 0.10.0, and a raised floor makes it a minor version.
+2. **Planning S-29** (Medium: a handshake message over about 16 KB fails, in both directions). "Planning S-29", below, has what is
    known and what is to be decided.
    - The rest of what `tools/tlsfuzzer.sh` found is decided one by one. S-24 needs a patch to Mbed TLS too, like T2. S-31, S-32
      and S-23 could be fixed in ktls.
    - Upstream knows S-24, S-29 and S-30. It has a pull request for S-24, and one for S-29's receiving half. S-28, S-33, S-34 and
      S-16 are still to be reported there.
-4. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
-5. **The audit's areas A to K.** The tools of TRIAGE section 5.3 that are still to build are BoGo, TLS-Anvil,
+3. **T3's second step**, which enforces name constraints. Until then a chain that has any is refused.
+4. **The audit's areas A to K.** The tools of TRIAGE section 5.3 that are still to build are BoGo, TLS-Anvil,
    testssl.sh and the interop matrix.
 
 **Before any of them, look at the Mbed TLS watch** (`.github/workflows/mbedtls-watch.yml`, daily). When a run of it fails, vendor
